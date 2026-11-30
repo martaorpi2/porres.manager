@@ -164,7 +164,7 @@
         </a>
     </div>
     <div class="card-body">
-        <p class="text-muted small">Cada cobro muestra lo pagado, la cuota pura, la mora, la financiación y el interés del medio, con el mismo criterio del resumen. En las cuotas de plan, la imputación indica cuánto de ese capital cubre la cuota original y cuánto el interés capitalizado. En el resto, esas dos columnas quedan vacías.</p>
+        <p class="text-muted small">Cada cobro muestra lo pagado, la cuota pura, la mora, la financiación y el interés del medio, con el mismo criterio del resumen. En una cuota que cubrió un plan, el interés por mora es el que se capitalizó al abrirlo; el interés del medio queda en cero porque ese cupón no entró por un medio de pago. En las cuotas de plan, la imputación indica cuánto de ese capital cubre la cuota original y cuánto el interés capitalizado. En el resto, esas dos columnas quedan vacías.</p>
         @forelse($pagosPorDia->sortKeysDesc() as $fechaPago => $pagos)
             @include('admin.accounting.partials.daily_payment_day', [
                 'fechaPago' => $fechaPago,

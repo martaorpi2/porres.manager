@@ -143,6 +143,40 @@ class OrderPaymentBecaPerdidaReportTest extends TestCase
         $this->assertSame('', $rows[0][14]);
     }
 
+    public function test_cuota_cubierta_por_plan_muestra_la_mora_capitalizada(): void
+    {
+        $order = $this->makeOrder([
+            'id' => 62866,
+            'quota_number' => 5,
+            'quota_amount' => 180000,
+            'amount_paid' => 185760,
+            'payment_type' => 'Plan de Pago',
+            'paid_at' => '2026-11-30',
+        ]);
+        $order->setRelation('pend_plans', collect([
+            (object) ['type' => 'Cuota', 'amount' => 180000, 'state' => 'Pagado'],
+            (object) ['type' => 'Interes', 'amount' => 5760, 'state' => 'Pagado'],
+        ]));
+
+        $reporte = OrderPaymentBreakdown::amountsForReporte($order);
+
+        $this->assertSame(180000.0, $reporte['net_pure']);
+        $this->assertSame(5760.0, $reporte['interest_late_fee']);
+        $this->assertSame(0.0, $reporte['interest_other']);
+
+        $lines = OrderPaymentLines::forOrder($order, true);
+        $desglose = OrderPaymentLines::desgloseCuotaComun($order, $lines);
+        $this->assertSame(185760.0, $desglose['paid']);
+        $this->assertSame(180000.0, $desglose['pure']);
+        $this->assertSame(5760.0, $desglose['late']);
+        $this->assertSame(0.0, $desglose['financing']);
+        $this->assertSame(0.0, $desglose['method']);
+
+        $resumen = OrderPaymentLines::resumenPorMedio(collect([$order]));
+        $this->assertEqualsWithDelta(5760.0, $resumen['Plan de Pago']['interes_mora'], 0.001);
+        $this->assertEqualsWithDelta(0.0, $resumen['Plan de Pago']['otros_intereses'], 0.001);
+    }
+
     /**
      * @param  array<string, mixed>  $attrs
      */
