@@ -84,7 +84,7 @@ class SupplierInvoiceRequest extends FormRequest
         return [
             'purchase_order_id' => 'orden de compra',
             'supplier_id' => 'proveedor',
-            'accounting_account_id' => 'cuenta contable',
+            'accounting_account_id' => 'imputación contable',
             'invoice_number' => 'número de factura',
             'invoice_date' => 'fecha de factura',
             'total_amount' => 'monto total',

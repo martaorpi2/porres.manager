@@ -277,11 +277,45 @@ class PurchaseOrder extends Model
     }
 
     /**
+     * Total de las líneas de un proveedor. Si ninguna línea tiene precio, usa el mismo respaldo que el total de la OC.
+     */
+    public function amountForSupplier(int $supplierId): float
+    {
+        $this->loadMissing('details');
+        $own = $this->details->filter(function (PurchaseOrderDetail $detail) use ($supplierId) {
+            $lineSupplier = $detail->supplier_id ? (int) $detail->supplier_id : (int) $this->supplier_id;
+
+            return $lineSupplier === $supplierId;
+        });
+        $fromOwn = (float) $own->sum(function (PurchaseOrderDetail $detail) {
+            return (float) $detail->quantity * (float) ($detail->getAttributes()['unit_price'] ?? 0);
+        });
+        if ($fromOwn > 0) {
+            return round($fromOwn, 2);
+        }
+
+        $fromAll = (float) $this->details->sum(function (PurchaseOrderDetail $detail) {
+            return (float) $detail->quantity * (float) ($detail->getAttributes()['unit_price'] ?? 0);
+        });
+        if ($fromAll > 0) {
+            return 0.0;
+        }
+
+        $belongs = (int) $this->supplier_id === $supplierId || $own->isNotEmpty();
+        if (! $belongs) {
+            return 0.0;
+        }
+
+        return round($this->fallbackTotalWhenLineAmountsAreZero($supplierId), 2);
+    }
+
+    /**
      * Cuando no hay importes en líneas: una sola OC usa el total de la solicitud; si hay varias OC (varios proveedores),
      * se intenta el total de la cotización de ese proveedor para no repetir el monto global en cada orden.
      */
-    protected function fallbackTotalWhenLineAmountsAreZero(): float
+    protected function fallbackTotalWhenLineAmountsAreZero(?int $supplierId = null): float
     {
+        $supplierId = $supplierId ?: ($this->supplier_id ? (int) $this->supplier_id : null);
         $pr = $this->purchaseRequest;
         if (!$pr) {
             return 0.0;
@@ -290,10 +324,10 @@ class PurchaseOrder extends Model
         if ($orderCount <= 1) {
             return (float) ($pr->total_amount ?? 0);
         }
-        if ($this->supplier_id) {
+        if ($supplierId) {
             $mr = MarketRate::query()
                 ->where('purchase_request_id', $pr->id)
-                ->where('supplier_id', $this->supplier_id)
+                ->where('supplier_id', $supplierId)
                 ->first();
             if ($mr) {
                 $fromMr = (float) ($mr->total_amount ?? 0);

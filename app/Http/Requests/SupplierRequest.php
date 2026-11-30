@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\SupplierInvoiceAccounting;
 use Illuminate\Foundation\Http\FormRequest;
 
 class SupplierRequest extends FormRequest
@@ -21,6 +22,10 @@ class SupplierRequest extends FormRequest
     {
         if ($this->input('accounting_account_id') === '') {
             $this->merge(['accounting_account_id' => null]);
+        }
+
+        if ($this->input('debt_account_id') === '' || $this->input('debt_account_id') === '0') {
+            $this->merge(['debt_account_id' => null]);
         }
 
         if ($this->has('cuit')) {
@@ -45,7 +50,21 @@ class SupplierRequest extends FormRequest
             'alias' => ['nullable', 'string', 'max:50'],
             'supplier_heading_id' => ['required', 'exists:suppliers_headings,id'],
             'accounting_account_id' => ['nullable', 'exists:accounting_accounts,id'],
+            'debt_account_id' => ['nullable', 'exists:accounting_accounts,id'],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $debtId = $this->input('debt_account_id');
+            if ($debtId === null || $debtId === '') {
+                return;
+            }
+            if (! app(SupplierInvoiceAccounting::class)->isSelectableDebtAccount((int) $debtId)) {
+                $validator->errors()->add('debt_account_id', 'La deuda tiene que ser otra cuenta de proveedores.');
+            }
+        });
     }
 
     /**
@@ -64,7 +83,8 @@ class SupplierRequest extends FormRequest
             'cvu' => 'CBU/CVU',
             'alias' => 'alias',
             'supplier_heading_id' => 'rubro',
-            'accounting_account_id' => 'cuenta contable',
+            'accounting_account_id' => 'imputación contable',
+            'debt_account_id' => 'deuda',
         ];
     }
 

@@ -97,6 +97,7 @@ class SupplierCrudController extends CrudController
         CRUD::addButton('top', 'export_excel', 'view', 'crud::buttons.export_excel', 'end');
         CRUD::addButton('top', 'export_pdf', 'view', 'crud::buttons.export_pdf', 'end');
         //CRUD::setFromDb(); // set columns from db columns.
+        CRUD::addClause('with', ['debtAccount']);
         CRUD::column('company_name')->label('Nombre');
         CRUD::column('cuit')->label('Cuit');
         CRUD::column('address')->label('Dirección');
@@ -117,13 +118,27 @@ class SupplierCrudController extends CrudController
         ]);
         CRUD::addColumn([
             'name' => 'accounting_account_id',
-            'label' => 'Cuenta contable',
+            'label' => 'Imputación contable',
             'type' => 'select',
             'entity' => 'accountingAccount',
             'attribute' => 'identifying_label',
             'model' => 'App\Models\AccountingAccount',
             'searchLogic' => function ($query, $column, $searchTerm) {
                 $query->orWhereHas('accountingAccount', function ($q) use ($searchTerm) {
+                    $q->where('code', 'like', '%'.$searchTerm.'%')
+                        ->orWhere('name', 'like', '%'.$searchTerm.'%');
+                });
+            },
+        ]);
+        CRUD::addColumn([
+            'name' => 'debt_account_id',
+            'label' => 'Deuda',
+            'type' => 'select',
+            'entity' => 'debtAccount',
+            'attribute' => 'identifying_label',
+            'model' => \App\Models\AccountingAccount::class,
+            'searchLogic' => function ($query, $column, $searchTerm) {
+                $query->orWhereHas('debtAccount', function ($q) use ($searchTerm) {
                     $q->where('code', 'like', '%'.$searchTerm.'%')
                         ->orWhere('name', 'like', '%'.$searchTerm.'%');
                 });
@@ -275,11 +290,31 @@ class SupplierCrudController extends CrudController
 
         CRUD::addField([
             'name' => 'accounting_account_id',
-            'label' => 'Cuenta contable',
+            'label' => 'Imputación contable',
             'type' => 'select_from_array',
             'options' => $accountOptions,
             'allows_null' => true,
             'hint' => 'Opcional. Si todavía no está el plan de cuentas, puede dejarlo sin asignar.',
+            'wrapper' => ['class' => 'form-group col-sm-12'],
+        ]);
+
+        $currentDebtId = null;
+        if ($this->crud->getOperation() === 'update') {
+            $currentDebtId = $this->crud->getCurrentEntry()?->debt_account_id;
+        }
+        $accounting = app(\App\Services\SupplierInvoiceAccounting::class);
+        $defaultPayables = $accounting->payablesAccount();
+        $debtHint = $defaultPayables
+            ? 'Opcional. Si no elige, las facturas usan '.$defaultPayables->identifying_label.'.'
+            : 'Opcional. Si no elige, las facturas usan la cuenta Proveedores a pagar.';
+
+        CRUD::addField([
+            'name' => 'debt_account_id',
+            'label' => 'Deuda',
+            'type' => 'select_from_array',
+            'options' => $accounting->supplierDebtOptions($currentDebtId ? (int) $currentDebtId : null),
+            'allows_null' => true,
+            'hint' => $debtHint,
             'wrapper' => ['class' => 'form-group col-sm-12'],
         ]);
         /**

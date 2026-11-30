@@ -50,6 +50,11 @@ class Supplier extends Model
         return $this->belongsTo(AccountingAccount::class);
     }
 
+    public function debtAccount()
+    {
+        return $this->belongsTo(AccountingAccount::class, 'debt_account_id');
+    }
+
     /**
      * Get all ratings for this supplier.
      */
