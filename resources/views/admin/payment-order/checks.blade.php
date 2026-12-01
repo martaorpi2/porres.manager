@@ -23,37 +23,53 @@
     <div class="js-check-inputs"></div>
 </div>
 
-<div class="modal fade" id="{{ $modalId }}" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2 class="modal-title h5">Detalle del cheque</h2>
-                <button type="button" class="btn-close js-close-check" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body">
-                <div class="mb-3">
-                    <label class="form-label">Nº de cheque</label>
-                    <input type="text" class="form-control js-check-number" maxlength="64">
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Fecha de pago</label>
-                    <input type="date" class="form-control js-check-date">
-                </div>
-                <div class="mb-0">
-                    <label class="form-label">Importe</label>
-                    <input type="number" class="form-control js-check-amount" step="0.01" min="0.01">
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-outline-secondary js-close-check">Cancelar</button>
-                <button type="button" class="btn btn-primary js-add-check">Agregar</button>
-            </div>
+<div id="{{ $modalId }}" class="check-modal" hidden>
+    <div class="check-modal-card" role="dialog" aria-modal="true" aria-labelledby="{{ $modalId }}-title">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h5 mb-0" id="{{ $modalId }}-title">Detalle del cheque</h2>
+            <button type="button" class="btn-close js-close-check" aria-label="Cerrar"></button>
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Nº de cheque</label>
+            <input type="text" class="form-control js-check-number" maxlength="64">
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Fecha de pago</label>
+            <input type="date" class="form-control js-check-date">
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Importe</label>
+            <input type="number" class="form-control js-check-amount" step="0.01" min="0.01">
+        </div>
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-outline-secondary js-close-check">Cancelar</button>
+            <button type="button" class="btn btn-primary js-add-check">Agregar</button>
         </div>
     </div>
 </div>
+<style>
+    .check-modal[hidden] { display: none !important; }
+    .check-modal:not([hidden]) {
+        display: flex;
+        position: fixed;
+        inset: 0;
+        z-index: 3000;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: rgba(15, 23, 42, .45);
+    }
+    .check-modal-card {
+        width: min(28rem, 100%);
+        background: #fff;
+        border-radius: .5rem;
+        padding: 1.25rem;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, .2);
+    }
+</style>
 
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+function bootCheckLoader_{{ $prefix }}() {
     var box = document.getElementById(@json($boxId));
     var modal = document.getElementById(@json($modalId));
     if (!box || !modal) {
@@ -156,29 +172,27 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function showModal() {
-        if (window.bootstrap && window.bootstrap.Modal) {
-            window.bootstrap.Modal.getOrCreateInstance(modal).show();
-            return;
-        }
-        if (window.jQuery) {
-            window.jQuery(modal).modal('show');
+        document.body.appendChild(modal);
+        modal.hidden = false;
+        var number = modal.querySelector('.js-check-number');
+        if (number) {
+            number.focus();
         }
     }
 
     function hideModal() {
-        if (window.bootstrap && window.bootstrap.Modal) {
-            var instance = window.bootstrap.Modal.getInstance(modal);
-            if (instance) {
-                instance.hide();
-            }
-            return;
-        }
-        if (window.jQuery) {
-            window.jQuery(modal).modal('hide');
-        }
+        modal.hidden = true;
     }
 
-    box.querySelector('.js-open-check').addEventListener('click', showModal);
+    box.querySelector('.js-open-check').addEventListener('click', function (event) {
+        event.preventDefault();
+        showModal();
+    });
+    modal.addEventListener('click', function (event) {
+        if (event.target === modal) {
+            hideModal();
+        }
+    });
     modal.querySelectorAll('.js-close-check').forEach(function (button) {
         button.addEventListener('click', hideModal);
     });
@@ -228,5 +242,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
     render();
     toggle();
-});
+}
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootCheckLoader_{{ $prefix }});
+} else {
+    bootCheckLoader_{{ $prefix }}();
+}
 </script>
