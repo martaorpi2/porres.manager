@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\PaymentOrder;
+use App\Models\PaymentOrderCheck;
 use App\Services\SupplierInvoiceAccounting;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -42,7 +43,7 @@ class PaymentOrderRequest extends FormRequest
                     }
                 },
             ],
-            'billing_kind' => ['required', 'in:normal,anticipo'],
+            'billing_kind' => ['required', 'in:normal,anticipo,parcial'],
             'support_document_kind' => ['required', 'in:factura'],
             'supplier_invoice_id' => [
                 'required',
@@ -61,6 +62,24 @@ class PaymentOrderRequest extends FormRequest
                 function ($attribute, $value, $fail) use ($paymentOrderId) {
                     if (($this->input('billing_kind') ?? 'normal') === 'anticipo') {
                         return;
+                    }
+
+                    if ($this->input('billing_kind') === 'parcial') {
+                        $invoiceId = $this->input('supplier_invoice_id');
+                        $invoice = $invoiceId ? \App\Models\SupplierInvoice::query()->find($invoiceId) : null;
+                        if ($invoice) {
+                            $open = $invoice->openBalance();
+                            if ($paymentOrderId) {
+                                $already = (float) \Illuminate\Support\Facades\DB::table('payment_order_invoice')
+                                    ->where('payment_order_id', $paymentOrderId)
+                                    ->where('supplier_invoice_id', $invoice->id)
+                                    ->value('amount_applied');
+                                $open += $already;
+                            }
+                            if ((float) $value - $open > 0.01) {
+                                $fail('El pago parcial no puede superar el saldo pendiente de la factura ($'.number_format($open, 2).').');
+                            }
+                        }
                     }
 
                     // Obtener el purchase_order_id del input
@@ -124,7 +143,26 @@ class PaymentOrderRequest extends FormRequest
             ],
             'date' => 'required|date',
             'payment_date' => 'nullable|date',
-            'payment_method' => 'required|in:'.PaymentOrder::METHOD_TRANSFER.','.PaymentOrder::METHOD_PETTY_CASH,
+            'payment_method' => 'required|in:'.PaymentOrder::METHOD_TRANSFER.','.PaymentOrder::METHOD_CHECK.','.PaymentOrder::METHOD_PETTY_CASH,
+            'checks' => [
+                'nullable',
+                'array',
+                function ($attribute, $value, $fail) {
+                    if ($this->input('payment_method') !== PaymentOrder::METHOD_CHECK) {
+                        return;
+                    }
+                    $error = PaymentOrderCheck::coverageError(
+                        is_array($value) ? $value : [],
+                        (float) $this->input('total_amount')
+                    );
+                    if ($error) {
+                        $fail($error);
+                    }
+                },
+            ],
+            'checks.*.number' => 'required|string|max:64',
+            'checks.*.payment_date' => 'required|date',
+            'checks.*.amount' => 'required|numeric|min:0.01',
             'bank' => 'nullable|string|max:255',
             'observations' => 'nullable|string',
             'payment_number' => 'required|string|max:255',
@@ -155,6 +193,12 @@ class PaymentOrderRequest extends FormRequest
                 function ($attribute, $value, $fail) {
                     $chartLoaded = app(\App\Services\AccountingOutflowService::class)->chartIsLoaded();
                     $isPettyCash = $this->input('payment_method') === PaymentOrder::METHOD_PETTY_CASH;
+                    $isCheck = $this->input('payment_method') === PaymentOrder::METHOD_CHECK;
+                    if ($isCheck && empty($value)) {
+                        $fail('Para pagar con cheques debe indicar el banco.');
+
+                        return;
+                    }
                     if ($chartLoaded && ($this->input('status') === 'Ejecutada') && empty($value)) {
                         $fail($isPettyCash
                             ? 'Para ejecutar el egreso debe indicar el fondo fijo.'
@@ -192,7 +236,7 @@ class PaymentOrderRequest extends FormRequest
         }
 
         $bk = $this->input('billing_kind');
-        if (! in_array($bk, ['normal', 'anticipo'], true)) {
+        if (! in_array($bk, ['normal', 'anticipo', 'parcial'], true)) {
             $merge['billing_kind'] = 'normal';
         }
 
@@ -212,6 +256,10 @@ class PaymentOrderRequest extends FormRequest
                 $merge[$accountField] = null;
             }
         }
+
+        $merge['checks'] = $this->input('payment_method') === PaymentOrder::METHOD_CHECK
+            ? PaymentOrderCheck::rowsFromInput($this->input('checks'))
+            : [];
 
         $invoiceId = $merge['supplier_invoice_id'] ?? $this->input('supplier_invoice_id');
         if ($invoiceId) {

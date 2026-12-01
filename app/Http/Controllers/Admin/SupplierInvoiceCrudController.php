@@ -7,6 +7,7 @@ use App\Http\Requests\SupplierInvoiceRequest;
 use App\Models\AccountingAccount;
 use App\Models\AccountingPeriod;
 use App\Models\PaymentOrder;
+use App\Models\PaymentOrderCheck;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
@@ -330,6 +331,7 @@ class SupplierInvoiceCrudController extends CrudController
             'type' => 'select_from_array',
             'options' => [
                 PaymentOrder::METHOD_TRANSFER => PaymentOrder::METHOD_TRANSFER,
+                PaymentOrder::METHOD_CHECK => PaymentOrder::METHOD_CHECK,
                 PaymentOrder::METHOD_PETTY_CASH => PaymentOrder::METHOD_PETTY_CASH,
             ],
             'default' => PaymentOrder::METHOD_TRANSFER,
@@ -354,6 +356,21 @@ class SupplierInvoiceCrudController extends CrudController
             'wrapper' => false,
             'fake' => true,
             'value' => $this->immediatePaymentOrderScript($banks, $funds),
+        ]);
+        CRUD::addField([
+            'name' => 'op_checks_loader',
+            'type' => 'custom_html',
+            'label' => false,
+            'fake' => true,
+            'wrapper' => ['class' => 'form-group col-sm-12 js-pay-now', 'style' => 'display:none'],
+            'value' => view('admin.payment-order.checks', [
+                'prefix' => 'invoice',
+                'methodName' => 'op_payment_method',
+                'amountName' => 'total_amount',
+                'fieldName' => 'op_checks',
+                'method' => PaymentOrder::METHOD_TRANSFER,
+                'checks' => is_array(old('op_checks')) ? PaymentOrderCheck::rowsFromInput(old('op_checks')) : [],
+            ])->render(),
         ]);
     }
 
@@ -397,6 +414,7 @@ class SupplierInvoiceCrudController extends CrudController
             $date
         );
         app(AccountingOutflowService::class)->syncForPaymentOrder($order);
+        $order->syncChecks(PaymentOrderCheck::rowsFromInput($request->input('op_checks')));
 
         return $order;
     }
@@ -631,7 +649,7 @@ HTML;
                 $html = '<div class="table-responsive"><table class="table table-sm table-bordered mb-0"><thead><tr>'
                     . '<th>OP</th><th>Tipo</th><th>Monto imputado</th><th>Fecha imputación</th></tr></thead><tbody>';
                 foreach ($rows as $po) {
-                    $kind = $po->billing_kind === 'anticipo' ? 'Anticipo' : 'Normal';
+                    $kind = $po->billingKindLabel();
                     $html .= '<tr><td>' . e($po->payment_number) . '</td><td>' . e($kind) . '</td>'
                         . '<td class="text-end">$' . number_format((float) $po->pivot->amount_applied, 2) . '</td>'
                         . '<td>' . e($po->pivot->imputed_at) . '</td></tr>';
@@ -718,7 +736,7 @@ HTML;
         $options = [];
         foreach ($candidates as $po) {
             $cap = $service->remainingImputableCapacityOnPaymentOrder($po);
-            $label = $po->payment_number . ' — ' . ($po->billing_kind === 'anticipo' ? 'Anticipo' : 'Normal')
+            $label = $po->payment_number . ' — ' . $po->billingKindLabel()
                 . ' — disponible $' . number_format($cap, 2);
             $options[$po->id] = $label;
         }

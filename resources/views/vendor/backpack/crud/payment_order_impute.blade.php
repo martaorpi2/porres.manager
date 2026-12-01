@@ -19,7 +19,7 @@
     <div class="col-md-10 col-lg-7">
         <div class="alert alert-info" id="op-remaining" data-remaining="{{ $remaining }}">
             <strong>OP:</strong> {{ $paymentOrder->payment_number }} —
-            <strong>Tipo:</strong> {{ $paymentOrder->billing_kind === 'anticipo' ? 'Anticipo' : 'Normal' }} —
+            <strong>Tipo:</strong> {{ $paymentOrder->billingKindLabel() }} —
             <strong>Saldo imputable:</strong> ${{ number_format($remaining, 2) }} —
             <strong>Moneda:</strong> {{ strtoupper(trim((string) ($paymentOrder->currency_code ?? ''))) !== '' ? strtoupper(trim((string) $paymentOrder->currency_code)) : 'ARS' }}
             @if ($paymentOrder->purchase_order)

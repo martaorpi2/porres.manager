@@ -7,6 +7,7 @@ use App\Http\Requests\PaymentOrderRequest;
 use App\Models\AccountingAccount;
 use App\Models\OpDetail;
 use App\Models\PaymentOrder;
+use App\Models\PaymentOrderCheck;
 use App\Models\Remito;
 use App\Models\SupplierInvoice;
 use App\Models\User;
@@ -29,6 +30,8 @@ use RuntimeException;
  */
 class PaymentOrderCrudController extends CrudController
 {
+    /** @var list<array{id: int, open: string, total: string}> */
+    protected array $invoiceAmountChoices = [];
     use \Backpack\CRUD\app\Http\Controllers\Operations\ListOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\CreateOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\ShowOperation;
@@ -113,9 +116,10 @@ class PaymentOrderCrudController extends CrudController
             'label' => 'Tipo',
             'type' => 'closure',
             'function' => function ($entry) {
-                return $entry->billing_kind === 'anticipo'
-                    ? '<span class="badge bg-info">Anticipo</span>'
-                    : '<span class="badge bg-secondary">Normal</span>';
+                $label = $entry->billingKindLabel();
+                $class = $entry->billing_kind === 'anticipo' ? 'bg-info' : ($entry->isPartial() ? 'bg-warning' : 'bg-secondary');
+
+                return '<span class="badge '.$class.'">'.e($label).'</span>';
             },
             'escaped' => false,
         ]);
@@ -241,6 +245,8 @@ class PaymentOrderCrudController extends CrudController
             }
 
             app(AccountingOutflowService::class)->syncForPaymentOrder($item);
+            $this->syncPartialPayment($item);
+            $item->syncChecks(PaymentOrderCheck::rowsFromInput($request->input('checks')));
 
             \Alert::success(trans('backpack::crud.insert_success'))->flash();
 
@@ -294,14 +300,29 @@ class PaymentOrderCrudController extends CrudController
             'type' => 'select_from_array',
             'options' => [
                 'normal' => 'Normal (cancela deuda al imputarse a la factura)',
+                'parcial' => 'Pago parcial',
                 'anticipo' => 'Anticipo (pago sin factura; genera crédito hasta imputar)',
             ],
             'default' => 'normal',
             'allows_null' => false,
-            'hint' => 'Sin una factura cargada no se puede generar la orden de pago. La cuenta de imputación es Proveedores.',
+            'hint' => 'Pago parcial: el monto es la parte que se paga ahora. Arranca en el saldo de la factura y se puede bajar.',
         ]);
         $this->addSupportDocumentFields($entry instanceof PaymentOrder ? $entry : null, $purchaseOrderId ? (int) $purchaseOrderId : null, $supplierId ? (int) $supplierId : null);
-        CRUD::field('total_amount')->label('Monto Total')->default($defaultTotal);
+        CRUD::addField([
+            'name' => 'total_amount',
+            'label' => 'Monto Total',
+            'type' => 'number',
+            'default' => $defaultTotal,
+            'attributes' => ['step' => '0.01', 'min' => '0.01', 'id' => 'total_amount'],
+            'hint' => 'En pago parcial se puede modificar. No puede superar el saldo de la factura ni el total de la orden de compra.',
+        ]);
+        CRUD::addField([
+            'name' => 'partial_amount_script',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'value' => $this->partialAmountScript(),
+        ]);
         CRUD::addField([
             'name' => 'status',
             'label' => 'Estado',
@@ -397,7 +418,9 @@ class PaymentOrderCrudController extends CrudController
         $savedFunds = $savedFundsId ? AccountingAccount::query()->find($savedFundsId) : null;
         $paymentMethod = PaymentOrder::METHOD_TRANSFER;
         if ($entry instanceof PaymentOrder && $entry->exists) {
-            if ($entry->payment_method === PaymentOrder::METHOD_PETTY_CASH || AccountingAccount::isPettyCashAccount($savedFunds)) {
+            if ($entry->payment_method === PaymentOrder::METHOD_CHECK) {
+                $paymentMethod = PaymentOrder::METHOD_CHECK;
+            } elseif ($entry->payment_method === PaymentOrder::METHOD_PETTY_CASH || AccountingAccount::isPettyCashAccount($savedFunds)) {
                 $paymentMethod = PaymentOrder::METHOD_PETTY_CASH;
             }
         }
@@ -416,6 +439,7 @@ class PaymentOrderCrudController extends CrudController
             'type' => 'select_from_array',
             'options' => [
                 PaymentOrder::METHOD_TRANSFER => PaymentOrder::METHOD_TRANSFER,
+                PaymentOrder::METHOD_CHECK => PaymentOrder::METHOD_CHECK,
                 PaymentOrder::METHOD_PETTY_CASH => PaymentOrder::METHOD_PETTY_CASH,
             ],
             'default' => $paymentMethod,
@@ -436,6 +460,29 @@ class PaymentOrderCrudController extends CrudController
             'label' => false,
             'wrapper' => false,
             'value' => $this->paymentMethodAccountsScript(),
+        ]);
+        $savedChecks = is_array(old('checks'))
+            ? PaymentOrderCheck::rowsFromInput(old('checks'))
+            : ($entry instanceof PaymentOrder && $entry->exists
+                ? $entry->checks()->get()->map(fn (PaymentOrderCheck $check) => [
+                    'number' => $check->number,
+                    'payment_date' => $check->payment_date?->toDateString(),
+                    'amount' => number_format((float) $check->amount, 2, '.', ''),
+                ])->all()
+                : []);
+        CRUD::addField([
+            'name' => 'checks_loader',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'value' => view('admin.payment-order.checks', [
+                'prefix' => 'payment',
+                'methodName' => 'payment_method',
+                'amountName' => 'total_amount',
+                'fieldName' => 'checks',
+                'method' => $paymentMethod,
+                'checks' => $savedChecks,
+            ])->render(),
         ]);
         $payables = app(SupplierInvoiceAccounting::class)->payablesAccount();
         CRUD::addField([
@@ -562,6 +609,8 @@ class PaymentOrderCrudController extends CrudController
             );
 
             app(AccountingOutflowService::class)->syncForPaymentOrder($this->crud->entry);
+            $this->syncPartialPayment($this->crud->entry);
+            $this->crud->entry->syncChecks(PaymentOrderCheck::rowsFromInput($request->input('checks')));
 
             \Alert::success(trans('backpack::crud.update_success'))->flash();
 
@@ -619,7 +668,7 @@ class PaymentOrderCrudController extends CrudController
      */
     protected function setupShowOperation()
     {
-        CRUD::addClause('with', ['opDetails', 'supplierInvoices', 'supplierInvoice.supplier', 'remito.supplier', 'imputationAccount', 'fundsAccount', 'accountingEntries.lines.account', 'internalVouchers', 'fundMovements', 'supplier', 'purchase_order.supplier', 'purchase_order.purchaseRequest']);
+        CRUD::addClause('with', ['opDetails', 'checks', 'supplierInvoices', 'supplierInvoice.supplier', 'remito.supplier', 'imputationAccount', 'fundsAccount', 'accountingEntries.lines.account', 'internalVouchers', 'fundMovements', 'supplier', 'purchase_order.supplier', 'purchase_order.purchaseRequest']);
 
         // Configurar las columnas que se mostrarán en la vista de detalles
         CRUD::column('payment_number')->label('Número de Orden de Pago');
@@ -654,9 +703,12 @@ class PaymentOrderCrudController extends CrudController
             'label' => 'Tipo',
             'type' => 'closure',
             'function' => function ($entry) {
-                return $entry->billing_kind === 'anticipo'
-                    ? '<span class="badge bg-info">Anticipo (crédito hasta imputar a factura)</span>'
-                    : '<span class="badge bg-secondary">Normal</span>';
+                $label = $entry->billingKindLabel();
+                if ($entry->billing_kind === 'anticipo') {
+                    $label = 'Anticipo (crédito hasta imputar a factura)';
+                }
+
+                return e($label);
             },
             'escaped' => false,
         ]);
@@ -781,6 +833,24 @@ class PaymentOrderCrudController extends CrudController
         ]);
         
         CRUD::column('payment_method')->label('Forma de Pago');
+        CRUD::addColumn([
+            'name' => 'checks',
+            'label' => 'Cheques',
+            'type' => 'closure',
+            'escaped' => false,
+            'function' => function (PaymentOrder $entry) {
+                $checks = $entry->relationLoaded('checks') ? $entry->checks : $entry->checks()->get();
+                if ($checks->isEmpty()) {
+                    return '—';
+                }
+                $html = '<ul class="mb-0 ps-3">';
+                foreach ($checks as $check) {
+                    $html .= '<li>Nº '.e($check->number).' · '.e($check->payment_date?->format('d/m/Y')).' · $'.number_format((float) $check->amount, 2, ',', '.').'</li>';
+                }
+
+                return $html.'</ul>';
+            },
+        ]);
         CRUD::column('bank')->label('Banco');
         CRUD::addColumn([
             'name' => 'payment_date',
@@ -961,6 +1031,19 @@ class PaymentOrderCrudController extends CrudController
             }
         }
 
+        $appliedByInvoice = $entry?->exists
+            ? DB::table('payment_order_invoice')->where('payment_order_id', $entry->id)->pluck('amount_applied', 'supplier_invoice_id')
+            : collect();
+        $this->invoiceAmountChoices = $invoices->map(function (SupplierInvoice $invoice) use ($appliedByInvoice) {
+            $open = $invoice->openBalance() + (float) ($appliedByInvoice[$invoice->id] ?? 0);
+
+            return [
+                'id' => (int) $invoice->id,
+                'open' => number_format($open, 2, '.', ''),
+                'total' => number_format((float) $invoice->total_amount, 2, '.', ''),
+            ];
+        })->values()->all();
+
         $invoiceOptions = $invoices->mapWithKeys(fn (SupplierInvoice $invoice) => [$invoice->id => $invoice->identifying_label])->all();
 
         CRUD::addField([
@@ -1120,6 +1203,88 @@ HTML;
         $html .= '</tbody></table></div></div></div>';
 
         return $html;
+    }
+
+    protected function partialAmountScript(): string
+    {
+        $payload = json_encode($this->invoiceAmountChoices, JSON_UNESCAPED_UNICODE);
+
+        return <<<HTML
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var invoices = {$payload};
+    var kind = document.querySelector('[name="billing_kind"]');
+    var invoice = document.querySelector('[name="supplier_invoice_id"]');
+    var amount = document.querySelector('[name="total_amount"]');
+    if (!kind || !amount) {
+        return;
+    }
+
+    function choice() {
+        if (!invoice) {
+            return null;
+        }
+        return invoices.find(function (row) {
+            return String(row.id) === String(invoice.value);
+        }) || null;
+    }
+
+    function fill() {
+        var row = choice();
+        if (!row) {
+            return;
+        }
+        amount.value = kind.value === 'parcial' ? row.open : row.total;
+    }
+
+    function onKind() {
+        if (kind.value === 'parcial' || kind.value === 'normal') {
+            fill();
+        }
+    }
+
+    if (window.jQuery) {
+        jQuery(kind).on('change', onKind);
+        if (invoice) {
+            jQuery(invoice).on('change', function () {
+                if (kind.value === 'parcial') {
+                    fill();
+                }
+            });
+        }
+    } else {
+        kind.addEventListener('change', onKind);
+        if (invoice) {
+            invoice.addEventListener('change', function () {
+                if (kind.value === 'parcial') {
+                    fill();
+                }
+            });
+        }
+    }
+});
+</script>
+HTML;
+    }
+
+    protected function syncPartialPayment(PaymentOrder $order): void
+    {
+        if (! $order->isPartial() || $order->status === 'Anulada' || ! $order->supplier_invoice_id) {
+            return;
+        }
+
+        $invoice = SupplierInvoice::query()->find($order->supplier_invoice_id);
+        if (! $invoice) {
+            return;
+        }
+
+        $order->supplierInvoices()->detach();
+        app(PaymentOrderInvoiceImputationService::class)->apply(
+            $order,
+            $invoice,
+            (float) $order->total_amount,
+            $order->payment_date?->toDateString() ?: $order->date?->toDateString() ?: now()->toDateString()
+        );
     }
 
     public function showEntry(int $id)

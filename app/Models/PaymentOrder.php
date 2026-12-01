@@ -17,6 +17,8 @@ class PaymentOrder extends Model
 
     public const METHOD_PETTY_CASH = 'Fondo fijo';
 
+    public const METHOD_CHECK = 'Cheques';
+
     /*
     |--------------------------------------------------------------------------
     | GLOBAL VARIABLES
@@ -143,6 +145,30 @@ class PaymentOrder extends Model
         return $this->hasMany(OpDetail::class, 'payment_order_id')->orderBy('id');
     }
 
+    public function checks()
+    {
+        return $this->hasMany(PaymentOrderCheck::class)->orderBy('id');
+    }
+
+    /**
+     * @param  list<array{number: string, payment_date: string, amount: string}>  $rows
+     */
+    public function syncChecks(array $rows): void
+    {
+        $this->checks()->delete();
+        if ($this->payment_method !== self::METHOD_CHECK) {
+            return;
+        }
+
+        foreach ($rows as $row) {
+            $this->checks()->create([
+                'number' => $row['number'],
+                'payment_date' => $row['payment_date'],
+                'amount' => $row['amount'],
+            ]);
+        }
+    }
+
     public function supplierInvoices(): BelongsToMany
     {
         return $this->belongsToMany(SupplierInvoice::class, 'payment_order_invoice', 'payment_order_id', 'supplier_invoice_id')
@@ -219,6 +245,20 @@ class PaymentOrder extends Model
     public function isAnticipo(): bool
     {
         return $this->billing_kind === 'anticipo';
+    }
+
+    public function isPartial(): bool
+    {
+        return $this->billing_kind === 'parcial';
+    }
+
+    public function billingKindLabel(): string
+    {
+        return match ($this->billing_kind) {
+            'anticipo' => 'Anticipo',
+            'parcial' => 'Pago parcial',
+            default => 'Normal',
+        };
     }
 
     public function isAnnulled(): bool
