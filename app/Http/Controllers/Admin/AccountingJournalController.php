@@ -762,6 +762,7 @@ class AccountingJournalController extends CrudController
             AccountingEntry::KIND_QUOTA_SOL_SETTLEMENT => 'Acreditación Sol Pago',
             AccountingEntry::KIND_MANUAL => 'Asiento manual',
             AccountingEntry::KIND_SUPPLIER_INVOICE => 'Factura de proveedor',
+            AccountingEntry::KIND_PAYMENT_ORDER => 'Orden de pago',
             AccountingEntry::KIND_QUOTA_GRANT => 'Becas otorgadas',
             AccountingEntry::KIND_QUOTA_COLLECTION => 'Cobranza de cuotas',
             AccountingEntry::KIND_QUOTA_PLAN => 'Alta de plan de pago',

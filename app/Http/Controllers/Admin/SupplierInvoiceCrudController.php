@@ -11,11 +11,14 @@ use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\User;
+use App\Services\AccountingOutflowService;
+use App\Services\PaymentOrderAccounting;
 use App\Services\PaymentOrderInvoiceImputationService;
 use App\Services\SupplierInvoiceAccounting;
 use Backpack\CRUD\app\Http\Controllers\CrudController;
 use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
@@ -216,6 +219,7 @@ class SupplierInvoiceCrudController extends CrudController
             'wrapper' => false,
         ]);
         CRUD::field('observations')->label('Observaciones')->type('textarea');
+        $this->addImmediatePaymentOrderFields();
         CRUD::field('attachment')->label('Archivo de factura (PDF o imagen)')->type('upload')
             ->disk('public')
             ->path('supplier-invoices')
@@ -232,7 +236,16 @@ class SupplierInvoiceCrudController extends CrudController
         $this->crud->hasAccessOrFail('create');
         $request = $this->crud->validateRequest();
         $this->crud->registerFieldEvents();
-        $item = $this->crud->create($this->crud->getStrippedSaveRequest($request));
+
+        $item = DB::transaction(function () use ($request) {
+            $item = $this->crud->create($this->crud->getStrippedSaveRequest($request));
+            if ($request->input('pay_now') === 'en_el_momento') {
+                $this->createImmediatePaymentOrder($item, $request);
+            }
+
+            return $item;
+        });
+
         $this->data['entry'] = $this->crud->entry = $item;
         \Alert::success(trans('backpack::crud.insert_success'))->flash();
 
@@ -244,14 +257,295 @@ class SupplierInvoiceCrudController extends CrudController
         $this->crud->hasAccessOrFail('update');
         $request = $this->crud->validateRequest();
         $this->crud->registerFieldEvents();
-        $item = $this->crud->update(
-            $request->get($this->crud->model->getKeyName()),
-            $this->crud->getStrippedSaveRequest($request)
-        );
+
+        $item = DB::transaction(function () use ($request) {
+            $item = $this->crud->update(
+                $request->get($this->crud->model->getKeyName()),
+                $this->crud->getStrippedSaveRequest($request)
+            );
+            if ($request->input('pay_now') === 'en_el_momento' && ! $this->activePaymentOrder($item)) {
+                $this->createImmediatePaymentOrder($item, $request);
+            }
+
+            return $item;
+        });
+
         $this->data['entry'] = $this->crud->entry = $item;
         \Alert::success(trans('backpack::crud.update_success'))->flash();
 
         return redirect()->to(backpack_url('supplier-invoice/'.$item->getKey().'/asiento'));
+    }
+
+    protected function addImmediatePaymentOrderFields(): void
+    {
+        $entry = $this->crud->getCurrentEntry();
+        $existing = $entry instanceof SupplierInvoice ? $this->activePaymentOrder($entry) : null;
+        if ($existing) {
+            $existing->loadMissing(['fundsAccount', 'imputationAccount', 'supplier']);
+            CRUD::addField([
+                'name' => 'existing_payment_order',
+                'type' => 'custom_html',
+                'label' => 'Orden de pago',
+                'value' => $this->paymentOrderSummaryHtml($existing),
+            ]);
+
+            return;
+        }
+
+        $payables = app(SupplierInvoiceAccounting::class)->payablesAccount();
+        $banks = AccountingAccount::bankOptions();
+        $funds = AccountingAccount::pettyCashOptions();
+        CRUD::addField([
+            'name' => 'pay_now',
+            'label' => 'Pago',
+            'type' => 'select_from_array',
+            'options' => [
+                'despues' => 'Después',
+                'en_el_momento' => 'En el momento',
+            ],
+            'default' => 'despues',
+            'allows_null' => false,
+            'fake' => true,
+            'hint' => 'Si se paga en el momento, se despliega la orden de pago con los datos de esta factura.',
+        ]);
+        CRUD::addField([
+            'name' => 'immediate_payment_order_summary',
+            'type' => 'custom_html',
+            'label' => 'Orden de pago',
+            'fake' => true,
+            'wrapper' => ['class' => 'form-group col-sm-12 js-pay-now', 'style' => 'display:none'],
+            'value' => '<div class="alert alert-info mb-0" id="immediate-payment-order">'
+                .'<p class="mb-1"><strong>Orden de pago</strong> de esta factura.</p>'
+                .'<p class="mb-1">Proveedor: <span data-op="supplier">—</span></p>'
+                .'<p class="mb-1">Factura: <span data-op="invoice">—</span></p>'
+                .'<p class="mb-1">Fecha: <span data-op="date">—</span></p>'
+                .'<p class="mb-1">Monto: <span data-op="amount">—</span></p>'
+                .'<p class="mb-1">Orden de compra: <span data-op="order">—</span></p>'
+                .'<p class="mb-0">Cuenta de imputación: <strong>'.e($payables?->identifying_label ?: 'Proveedores').'</strong></p>'
+                .'</div>',
+        ]);
+        CRUD::addField([
+            'name' => 'op_payment_method',
+            'label' => 'Forma de pago',
+            'type' => 'select_from_array',
+            'options' => [
+                PaymentOrder::METHOD_TRANSFER => PaymentOrder::METHOD_TRANSFER,
+                PaymentOrder::METHOD_PETTY_CASH => PaymentOrder::METHOD_PETTY_CASH,
+            ],
+            'default' => PaymentOrder::METHOD_TRANSFER,
+            'allows_null' => false,
+            'fake' => true,
+            'wrapper' => ['class' => 'form-group col-sm-12 js-pay-now', 'style' => 'display:none'],
+        ]);
+        CRUD::addField([
+            'name' => 'op_funds_account_id',
+            'label' => 'Banco',
+            'type' => 'select_from_array',
+            'options' => $banks,
+            'default' => AccountingAccount::defaultBankAccountId(),
+            'allows_null' => true,
+            'fake' => true,
+            'wrapper' => ['class' => 'form-group col-sm-12 js-pay-now', 'id' => 'op-funds-account-field', 'style' => 'display:none'],
+        ]);
+        CRUD::addField([
+            'name' => 'immediate_payment_order_script',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'fake' => true,
+            'value' => $this->immediatePaymentOrderScript($banks, $funds),
+        ]);
+    }
+
+    protected function activePaymentOrder(SupplierInvoice $invoice): ?PaymentOrder
+    {
+        return PaymentOrder::query()
+            ->where('supplier_invoice_id', $invoice->id)
+            ->where('status', '!=', 'Anulada')
+            ->latest('id')
+            ->first();
+    }
+
+    protected function createImmediatePaymentOrder(SupplierInvoice $invoice, Request $request): PaymentOrder
+    {
+        $payables = app(SupplierInvoiceAccounting::class)->payablesAccount();
+        $user = backpack_user();
+        $date = $invoice->invoice_date?->toDateString() ?: now()->toDateString();
+        $order = PaymentOrder::create([
+            'payment_number' => PaymentOrder::getNextPaymentNumber(),
+            'date' => $date,
+            'payment_date' => $date,
+            'total_amount' => $invoice->total_amount,
+            'status' => 'Ejecutada',
+            'purchase_order_id' => $invoice->purchase_order_id,
+            'supplier_id' => $invoice->supplier_id,
+            'supplier_invoice_id' => $invoice->id,
+            'support_document_kind' => 'factura',
+            'billing_kind' => 'normal',
+            'currency_code' => $invoice->currency_code ?: 'ARS',
+            'payment_method' => $request->input('op_payment_method'),
+            'funds_account_id' => $request->input('op_funds_account_id'),
+            'imputation_account_id' => $payables?->id,
+            'authorizing_user_id' => $user instanceof User ? $user->id : null,
+            'observations' => $invoice->observations,
+        ]);
+
+        app(PaymentOrderInvoiceImputationService::class)->apply(
+            $order,
+            $invoice,
+            (float) $invoice->total_amount,
+            $date
+        );
+        app(AccountingOutflowService::class)->syncForPaymentOrder($order);
+
+        return $order;
+    }
+
+    protected function paymentOrderSummaryHtml(PaymentOrder $order): string
+    {
+        return '<div class="alert alert-info mb-0">'
+            .'<p class="mb-1"><strong>'.e($order->payment_number).'</strong> · '.e($order->payment_method ?: '—').'</p>'
+            .'<p class="mb-1">Proveedor: '.e($order->supplier?->company_name ?: $order->resolvedSupplierName()).'</p>'
+            .'<p class="mb-1">Monto: $'.number_format((float) $order->total_amount, 2, ',', '.').'</p>'
+            .'<p class="mb-1">Fecha: '.e($order->date?->format('d/m/Y') ?: '—').'</p>'
+            .'<p class="mb-0">Cuenta de imputación: '.e($order->imputationAccount?->identifying_label ?: 'Proveedores').'</p>'
+            .'</div>';
+    }
+
+    /**
+     * @param  array<int, string>  $banks
+     * @param  array<int, string>  $funds
+     */
+    protected function immediatePaymentOrderScript(array $banks, array $funds): string
+    {
+        $payload = json_encode([
+            'transfer' => PaymentOrder::METHOD_TRANSFER,
+            'petty' => PaymentOrder::METHOD_PETTY_CASH,
+            'banks' => $this->accountChoices($banks),
+            'funds' => $this->accountChoices($funds),
+            'defaultBank' => AccountingAccount::defaultBankAccountId(),
+            'defaultFund' => AccountingAccount::defaultPettyCashAccountId(),
+        ], JSON_UNESCAPED_UNICODE);
+
+        return <<<HTML
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var config = {$payload};
+    var payNow = document.querySelector('[name="pay_now"]');
+    var methodSelect = document.querySelector('[name="op_payment_method"]');
+    var accountSelect = document.querySelector('[name="op_funds_account_id"]');
+    if (!payNow) {
+        return;
+    }
+
+    function textOf(select) {
+        if (!select) {
+            return '—';
+        }
+        var option = select.options[select.selectedIndex];
+        return option && option.value ? option.textContent : '—';
+    }
+
+    function fillSummary() {
+        var box = document.getElementById('immediate-payment-order');
+        if (!box) {
+            return;
+        }
+        var supplier = document.querySelector('[name="supplier_id"]');
+        var number = document.querySelector('[name="invoice_number"]');
+        var date = document.querySelector('[name="invoice_date"]');
+        var amount = document.querySelector('[name="total_amount"]');
+        var order = document.querySelector('[name="purchase_order_id"]');
+        box.querySelector('[data-op="supplier"]').textContent = textOf(supplier);
+        box.querySelector('[data-op="invoice"]').textContent = number && number.value ? number.value : '—';
+        box.querySelector('[data-op="date"]').textContent = date && date.value ? date.value : '—';
+        box.querySelector('[data-op="amount"]').textContent = amount && amount.value ? amount.value : '—';
+        box.querySelector('[data-op="order"]').textContent = textOf(order);
+    }
+
+    function refill(choices, selected, label) {
+        if (!accountSelect) {
+            return;
+        }
+        accountSelect.innerHTML = '';
+        choices.forEach(function (choice) {
+            var option = document.createElement('option');
+            option.value = String(choice.id);
+            option.textContent = choice.label;
+            if (String(choice.id) === String(selected)) {
+                option.selected = true;
+            }
+            accountSelect.appendChild(option);
+        });
+        var group = document.getElementById('op-funds-account-field');
+        var fieldLabel = group ? group.querySelector('label') : null;
+        if (fieldLabel) {
+            fieldLabel.textContent = label;
+        }
+        if (window.jQuery && jQuery(accountSelect).hasClass('select2-hidden-accessible')) {
+            jQuery(accountSelect).val(selected ? String(selected) : '').trigger('change');
+        }
+    }
+
+    function applyMethod() {
+        if (!methodSelect) {
+            return;
+        }
+        if (methodSelect.value === config.petty) {
+            refill(config.funds, config.defaultFund, 'Fondo fijo');
+            return;
+        }
+        refill(config.banks, config.defaultBank, 'Banco');
+    }
+
+    function toggle() {
+        var show = payNow.value === 'en_el_momento';
+        document.querySelectorAll('.js-pay-now').forEach(function (node) {
+            node.style.display = show ? '' : 'none';
+        });
+        if (show) {
+            fillSummary();
+        }
+    }
+
+    ['supplier_id', 'invoice_number', 'invoice_date', 'total_amount', 'purchase_order_id'].forEach(function (name) {
+        var field = document.querySelector('[name="' + name + '"]');
+        if (!field) {
+            return;
+        }
+        field.addEventListener('change', fillSummary);
+        field.addEventListener('input', fillSummary);
+    });
+    if (methodSelect) {
+        if (window.jQuery) {
+            jQuery(methodSelect).on('change', applyMethod);
+        } else {
+            methodSelect.addEventListener('change', applyMethod);
+        }
+    }
+    if (window.jQuery) {
+        jQuery(payNow).on('change', toggle);
+    } else {
+        payNow.addEventListener('change', toggle);
+    }
+    toggle();
+});
+</script>
+HTML;
+    }
+
+    /**
+     * @param  array<int, string>  $options
+     * @return list<array{id: int, label: string}>
+     */
+    protected function accountChoices(array $options): array
+    {
+        $choices = [];
+        foreach ($options as $id => $label) {
+            $choices[] = ['id' => (int) $id, 'label' => $label];
+        }
+
+        return $choices;
     }
 
     protected function setupShowOperation(): void
@@ -565,6 +859,10 @@ class SupplierInvoiceCrudController extends CrudController
         $this->data['periodError'] = $periodError;
         $this->data['description'] = $accounting->description($invoice);
         $this->data['canViewJournal'] = $user instanceof User && $user->canViewAccounting();
+        $paymentOrder = $this->activePaymentOrder($invoice);
+        $this->data['paymentEntry'] = $paymentOrder
+            ? app(PaymentOrderAccounting::class)->present($paymentOrder, false)
+            : null;
 
         return view('admin.supplier-invoice.entry', $this->data);
     }
@@ -597,6 +895,11 @@ class SupplierInvoiceCrudController extends CrudController
         }
 
         \Alert::success('El asiento '.$entry->entry_number.' quedó registrado.')->flash();
+
+        $paymentOrder = $this->activePaymentOrder($invoice);
+        if ($paymentOrder && ! app(PaymentOrderAccounting::class)->postedEntry($paymentOrder)) {
+            return redirect()->to(backpack_url('payment-order/'.$paymentOrder->id.'/asiento'));
+        }
 
         return redirect()->to(backpack_url('supplier-invoice/'.$invoice->id.'/show'));
     }

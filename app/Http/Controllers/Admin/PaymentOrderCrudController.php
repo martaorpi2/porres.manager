@@ -11,13 +11,16 @@ use App\Models\Remito;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\AccountingOutflowService;
+use App\Services\PaymentOrderAccounting;
 use App\Services\PaymentOrderInvoiceImputationService;
 use App\Services\SupplierInvoiceAccounting;
 use Backpack\CRUD\app\Http\Controllers\CrudController;
 use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * Class PaymentOrderCrudController
@@ -240,9 +243,8 @@ class PaymentOrderCrudController extends CrudController
             app(AccountingOutflowService::class)->syncForPaymentOrder($item);
 
             \Alert::success(trans('backpack::crud.insert_success'))->flash();
-            $this->crud->setSaveAction();
 
-            return $this->crud->performSaveAction($item->getKey());
+            return redirect()->to(backpack_url('payment-order/'.$item->getKey().'/asiento'));
         });
     }
 
@@ -562,9 +564,8 @@ class PaymentOrderCrudController extends CrudController
             app(AccountingOutflowService::class)->syncForPaymentOrder($this->crud->entry);
 
             \Alert::success(trans('backpack::crud.update_success'))->flash();
-            $this->crud->setSaveAction();
 
-            return $this->crud->performSaveAction($this->crud->entry->getKey());
+            return redirect()->to(backpack_url('payment-order/'.$this->crud->entry->getKey().'/asiento'));
         });
     }
 
@@ -1121,39 +1122,83 @@ HTML;
         return $html;
     }
 
+    public function showEntry(int $id)
+    {
+        $user = backpack_user();
+        if (! $user instanceof User || ! $user->canCreatePaymentOrder()) {
+            abort(403, 'No tienes permiso para ver el asiento de la orden de pago.');
+        }
+
+        $order = PaymentOrder::with(['supplier', 'fundsAccount', 'imputationAccount', 'supplierInvoice'])->findOrFail($id);
+        $this->data['title'] = 'Asiento de la orden de pago '.$order->payment_number;
+        $this->data['breadcrumbs'] = [
+            trans('backpack::crud.admin') => backpack_url('dashboard'),
+            'Ordenes de pago' => backpack_url('payment-order'),
+            $order->payment_number => backpack_url('payment-order/'.$order->id.'/show'),
+            'Asiento' => false,
+        ];
+        foreach (app(PaymentOrderAccounting::class)->present($order) as $key => $value) {
+            $this->data[$key] = $value;
+        }
+
+        return view('admin.payment-order.entry', $this->data);
+    }
+
+    public function storeEntry(int $id, Request $request)
+    {
+        $user = backpack_user();
+        if (! $user instanceof User || ! $user->canCreatePaymentOrder()) {
+            abort(403, 'No tienes permiso para registrar el asiento de la orden de pago.');
+        }
+
+        $order = PaymentOrder::with(['supplier', 'fundsAccount'])->findOrFail($id);
+        $accounting = app(PaymentOrderAccounting::class);
+        $edited = $request->boolean('edited');
+        $existing = $accounting->postedEntry($order);
+
+        if (! $edited && $existing && $existing->manually_adjusted) {
+            \Alert::success('El asiento '.$existing->entry_number.' se mantiene como fue editado.')->flash();
+
+            return redirect()->to(backpack_url('payment-order/'.$order->id.'/show'));
+        }
+
+        try {
+            $entry = $accounting->store($order, (array) $request->input('lines', []), $edited, $user);
+        } catch (RuntimeException $exception) {
+            return redirect()
+                ->to(backpack_url('payment-order/'.$order->id.'/asiento?editar=1'))
+                ->withInput()
+                ->withErrors(['lines' => $exception->getMessage()]);
+        }
+
+        \Alert::success('El asiento '.$entry->entry_number.' quedó registrado.')->flash();
+
+        return redirect()->to(backpack_url('payment-order/'.$order->id.'/show'));
+    }
+
     /**
-     * Cuentas propuestas en la OP. El asiento se registra en el egreso confirmado.
+     * Cuentas propuestas en la OP. El asiento se confirma en la pantalla de la orden de pago.
      */
     protected function htmlPaymentOrderAccountingOutflow(PaymentOrder $paymentOrder): string
     {
         $service = app(AccountingOutflowService::class);
-        $preview = $service->previewLines($paymentOrder);
-        $html = '<p class="small mb-2">Cuentas de la OP (se copian al egreso al ejecutarla). El asiento de Caja/Banco se genera al <strong>confirmar el egreso</strong>.</p>';
+        $preview = app(PaymentOrderAccounting::class)->proposedLines($paymentOrder);
+        $html = '<p class="small mb-2">Debe Proveedores y haber el medio de pago. Se confirma con Guardar o Editar.</p>';
+        $html .= '<p class="mb-2"><a class="btn btn-sm btn-outline-primary" href="'.e(backpack_url('payment-order/'.$paymentOrder->id.'/asiento')).'">Ver asiento</a></p>';
         $html .= '<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0"><thead><tr>'
-            . '<th>Concepto</th><th>Cuenta</th><th>Efecto</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>';
+            . '<th>Cuenta</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>';
         foreach ($preview as $line) {
-            $html .= '<tr><td>'.e(ucfirst($line['role'])).'</td><td>'.e($line['account']).'</td><td>'.e($line['effect']).'</td>'
-                . '<td class="text-end">$'.number_format((float) $line['debit'], 2).'</td>'
-                . '<td class="text-end">$'.number_format((float) $line['credit'], 2).'</td></tr>';
+            $html .= '<tr><td>'.e($line['label']).'</td>'
+                . '<td class="text-end">'.e($line['debit']).'</td>'
+                . '<td class="text-end">'.e($line['credit']).'</td></tr>';
         }
         $html .= '</tbody></table></div>';
 
-        $legacy = $paymentOrder->relationLoaded('accountingEntries')
-            ? $paymentOrder->accountingEntries
-            : $paymentOrder->accountingEntries()->with('lines.account')->get();
-        if ($legacy->isNotEmpty()) {
-            $html .= '<p class="small mb-1"><strong>Asientos anteriores (directos de la OP)</strong></p>';
-            foreach ($legacy as $entry) {
-                $status = $entry->status === 'posted' ? 'Registrado' : 'Revertido';
-                $html .= '<p class="mb-1 small">'.e($entry->entry_number).' — '.e($entry->kind).' — '.$status
-                    .' — '.e($entry->date?->format('d/m/Y') ?? '').' — '.e($entry->description).'</p>';
-            }
+        $posted = app(PaymentOrderAccounting::class)->postedEntry($paymentOrder);
+        if ($posted) {
+            $html .= '<p class="mb-0 small">Asiento registrado: '.e($posted->entry_number).'.</p>';
         } elseif (! $service->chartIsLoaded()) {
             $html .= '<p class="text-muted small mb-0">Sin asiento: el plan de cuentas todavía no está cargado.</p>';
-        } elseif ($paymentOrder->status !== 'Ejecutada') {
-            $html .= '<p class="text-muted small mb-0">Al pasar la OP a <strong>Ejecutada</strong> se crea o actualiza el egreso. Confírmelo (o déjelo confirmarse si hay ambas cuentas) para generar el asiento.</p>';
-        } elseif (! $paymentOrder->imputation_account_id || ! $paymentOrder->funds_account_id) {
-            $html .= '<p class="text-muted small mb-0">Falta la cuenta de imputación o la de fondos: el egreso queda pendiente hasta completarlas.</p>';
         }
 
         return $html;

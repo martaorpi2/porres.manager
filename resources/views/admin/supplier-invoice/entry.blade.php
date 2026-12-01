@@ -31,6 +31,10 @@
                     @endif
                 </p>
 
+                @if(! empty($paymentEntry))
+                    @include('admin.payment-order.entry-card', $paymentEntry)
+                @endif
+
                 @if($periodError)
                     <div class="alert alert-danger">{{ $periodError }}</div>
                 @endif

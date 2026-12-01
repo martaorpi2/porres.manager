@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests;
 
+use App\Models\AccountingAccount;
+use App\Models\PaymentOrder;
 use App\Models\User;
+use App\Services\SupplierInvoiceAccounting;
 use Illuminate\Foundation\Http\FormRequest;
 class SupplierInvoiceRequest extends FormRequest
 {
@@ -27,6 +30,9 @@ class SupplierInvoiceRequest extends FormRequest
             'currency_code' => ['nullable', 'string', 'size:3'],
             'observations' => ['nullable', 'string'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+            'pay_now' => ['nullable', 'in:despues,en_el_momento'],
+            'op_payment_method' => ['nullable', 'required_if:pay_now,en_el_momento', 'in:'.PaymentOrder::METHOD_TRANSFER.','.PaymentOrder::METHOD_PETTY_CASH],
+            'op_funds_account_id' => ['nullable', 'required_if:pay_now,en_el_momento', 'exists:accounting_accounts,id'],
         ];
     }
 
@@ -76,6 +82,36 @@ class SupplierInvoiceRequest extends FormRequest
             if ($dup->exists()) {
                 $validator->errors()->add('invoice_number', 'Ya existe una factura con este número para el mismo proveedor y orden de compra (o sin OC).');
             }
+
+            if ($this->input('pay_now') !== 'en_el_momento') {
+                return;
+            }
+
+            $user = backpack_user();
+            if (! ($user instanceof User) || ! $user->canCreatePaymentOrder()) {
+                $validator->errors()->add('pay_now', 'No se puede generar la orden de pago.');
+
+                return;
+            }
+
+            $payables = app(SupplierInvoiceAccounting::class)->payablesAccount();
+            if (! $payables) {
+                $validator->errors()->add('pay_now', 'No está la cuenta Proveedores en el plan de cuentas. No se puede generar la orden de pago.');
+
+                return;
+            }
+
+            $fundsId = (int) $this->input('op_funds_account_id');
+            $isPettyCash = $this->input('op_payment_method') === PaymentOrder::METHOD_PETTY_CASH;
+            $options = $isPettyCash
+                ? AccountingAccount::pettyCashOptions($fundsId ?: null)
+                : AccountingAccount::bankOptions($fundsId ?: null);
+            if (! array_key_exists($fundsId, $options)) {
+                $validator->errors()->add(
+                    'op_funds_account_id',
+                    $isPettyCash ? 'Elegí un fondo fijo del plan de cuentas.' : 'Elegí un banco del plan de cuentas.'
+                );
+            }
         });
     }
 
@@ -89,6 +125,17 @@ class SupplierInvoiceRequest extends FormRequest
             'invoice_date' => 'fecha de factura',
             'total_amount' => 'monto total',
             'currency_code' => 'moneda',
+            'pay_now' => 'pago',
+            'op_payment_method' => 'forma de pago',
+            'op_funds_account_id' => 'banco o fondo fijo',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'op_payment_method.required_if' => 'Si la factura se paga en el momento, elegí la forma de pago.',
+            'op_funds_account_id.required_if' => 'Si la factura se paga en el momento, elegí el banco o el fondo fijo.',
         ];
     }
 }

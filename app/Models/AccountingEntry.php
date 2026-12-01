@@ -48,14 +48,15 @@ class AccountingEntry extends Model
 
     public const KIND_SUPPLIER_INVOICE = 'supplier_invoice';
 
+    public const KIND_PAYMENT_ORDER = 'payment_order';
+
     public const STATUS_POSTED = 'posted';
 
     public const STATUS_REVERSED = 'reversed';
 
     /**
      * Asientos que arma el libro a partir de ePorres.
-     * Egresos de órdenes de pago quedan fuera hasta que se incorporen.
-     * La factura de proveedor entra como asiento propio.
+     * La factura de proveedor y la orden de pago entran como asiento propio.
      *
      * @return list<string>
      */
@@ -81,7 +82,7 @@ class AccountingEntry extends Model
      */
     public static function bookKinds(): array
     {
-        return array_merge(self::quotaKinds(), [self::KIND_MANUAL, self::KIND_SUPPLIER_INVOICE]);
+        return array_merge(self::quotaKinds(), [self::KIND_MANUAL, self::KIND_SUPPLIER_INVOICE, self::KIND_PAYMENT_ORDER]);
     }
 
     /**
@@ -209,6 +210,7 @@ class AccountingEntry extends Model
             self::KIND_BANK_EXPENSE => 'Gastos Bancarios',
             self::KIND_MANUAL => 'Asiento manual',
             self::KIND_SUPPLIER_INVOICE => 'Factura de proveedor',
+            self::KIND_PAYMENT_ORDER => 'Orden de pago',
             self::KIND_OUTFLOW => 'Egreso',
             self::KIND_REVERSAL => 'Reverso',
             default => (string) $this->kind,
