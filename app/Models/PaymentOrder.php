@@ -13,6 +13,10 @@ class PaymentOrder extends Model
     use CrudTrait;
     use HasFactory;
 
+    public const METHOD_TRANSFER = 'Transferencia bancaria';
+
+    public const METHOD_PETTY_CASH = 'Fondo fijo';
+
     /*
     |--------------------------------------------------------------------------
     | GLOBAL VARIABLES
@@ -39,6 +43,19 @@ class PaymentOrder extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (self $paymentOrder): void {
+            if (! $paymentOrder->funds_account_id) {
+                return;
+            }
+            if ($paymentOrder->exists && ! $paymentOrder->isDirty('funds_account_id')) {
+                return;
+            }
+            $label = AccountingAccount::query()->whereKey($paymentOrder->funds_account_id)->first()?->identifying_label;
+            if ($label) {
+                $paymentOrder->bank = $label;
+            }
+        });
+
         static::created(function (self $paymentOrder): void {
             if (!$paymentOrder->purchase_order_id) {
                 return;

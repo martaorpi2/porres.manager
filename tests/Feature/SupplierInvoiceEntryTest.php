@@ -94,10 +94,6 @@ class SupplierInvoiceEntryTest extends TestCase
         ]);
         $invoice = null;
         $entry = null;
-        $debtAccount = null;
-        $advance = null;
-        $debtInvoice = null;
-        $debtEntry = null;
 
         try {
             $this->assertSame(300.50, $ownOrder->fresh()->amountForSupplier($supplier->id));
@@ -188,77 +184,10 @@ class SupplierInvoiceEntryTest extends TestCase
             $this->assertSame('200.50', number_format((float) $entry->lines[0]->debit, 2, '.', ''));
             $this->assertSame('100.00', number_format((float) $entry->lines[1]->debit, 2, '.', ''));
             $this->assertSame('300.50', number_format((float) $entry->lines[2]->credit, 2, '.', ''));
-
-            $debtAccount = AccountingAccount::query()->create([
-                'code' => '2118'.$suffix,
-                'name' => 'PROVEEDORES DEL EXTERIOR '.$suffix,
-                'is_active' => true,
-                'is_grouping' => false,
-                'account_type' => 'pasivo',
-                'balance_nature' => 'acreedor',
-            ]);
-            $advance = AccountingAccount::query()->create([
-                'code' => '1138'.$suffix,
-                'name' => 'ANTICIPO A PROVEEDORES '.$suffix,
-                'is_active' => true,
-                'is_grouping' => false,
-                'account_type' => 'activo',
-                'balance_nature' => 'deudor',
-            ]);
-            $accounting = app(SupplierInvoiceAccounting::class);
-            $this->assertTrue($accounting->isSelectableDebtAccount($debtAccount->id));
-            $this->assertFalse($accounting->isSelectableDebtAccount($advance->id));
-            $this->assertArrayHasKey($debtAccount->id, $accounting->supplierDebtOptions());
-            $defaultPayables = $accounting->payablesAccount();
-            if ($defaultPayables) {
-                $this->assertArrayNotHasKey($defaultPayables->id, $accounting->supplierDebtOptions());
-            }
-
-            $supplier->update(['debt_account_id' => $debtAccount->id]);
-            $edit = $this->actingAs($user, 'backpack')->get('/admin/supplier/'.$supplier->id.'/edit');
-            $edit->assertOk();
-            $edit->assertSee('Deuda');
-            $edit->assertSee('PROVEEDORES DEL EXTERIOR '.$suffix);
-            $edit->assertSee('name="debt_account_id"', false);
-
-            $debtInvoice = SupplierInvoice::query()->create([
-                'supplier_id' => $supplier->id,
-                'accounting_account_id' => $expense->id,
-                'invoice_number' => 'B-'.$suffix,
-                'invoice_date' => '2099-06-16',
-                'total_amount' => 80,
-                'currency_code' => 'ARS',
-            ]);
-            $debtPage = $this->actingAs($user, 'backpack')
-                ->get('/admin/supplier-invoice/'.$debtInvoice->id.'/asiento');
-            $debtPage->assertOk();
-            $debtPage->assertSee($debtAccount->identifying_label);
-            $debtSaved = $this->actingAs($user, 'backpack')
-                ->post('/admin/supplier-invoice/'.$debtInvoice->id.'/asiento', [
-                    'edited' => '0',
-                    'lines' => [
-                        ['accounting_account_id' => $expense->id, 'debit' => '80,00', 'credit' => '0'],
-                        ['accounting_account_id' => $debtAccount->id, 'debit' => '0', 'credit' => '80,00'],
-                    ],
-                ]);
-            $debtSaved->assertRedirect('/admin/supplier-invoice/'.$debtInvoice->id.'/show');
-            $debtEntry = AccountingEntry::query()
-                ->where('source_id', $debtInvoice->id)
-                ->where('kind', AccountingEntry::KIND_SUPPLIER_INVOICE)
-                ->first();
-            $this->assertNotNull($debtEntry);
-            $this->assertSame($debtAccount->id, (int) $debtEntry->lines()->where('credit', '>', 0)->value('accounting_account_id'));
         } finally {
-            if ($debtEntry) {
-                $debtEntry->lines()->delete();
-                $debtEntry->delete();
-            }
             if ($entry) {
                 $entry->lines()->delete();
                 $entry->delete();
-            }
-            if ($debtInvoice) {
-                $debtInvoice->delete();
             }
             if ($invoice) {
                 $invoice->delete();
@@ -271,12 +200,6 @@ class SupplierInvoiceEntryTest extends TestCase
             $input->delete();
             $otherExpense->delete();
             $expense->delete();
-            if ($debtAccount) {
-                $debtAccount->delete();
-            }
-            if ($advance) {
-                $advance->delete();
-            }
             if ($createdPayables) {
                 $createdPayables->delete();
             }

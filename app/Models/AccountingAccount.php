@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AccountingChartReport;
 use Backpack\CRUD\app\Models\Traits\CrudTrait;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -194,5 +195,136 @@ class AccountingAccount extends Model
         }
 
         return $code.' - '.$name;
+    }
+
+    /**
+     * Cuentas de banco del plan: cuelgan de Bancos o se llaman banco, sin deudas ni anticipos.
+     *
+     * @return array<int, string>
+     */
+    public static function bankOptions(?int $includeId = null): array
+    {
+        $ids = app(AccountingChartReport::class)
+            ->descendantAccounts('11102000')
+            ->filter(fn (self $account) => self::isBankAccount($account))
+            ->pluck('id')
+            ->all();
+
+        $named = static::query()
+            ->where('is_active', true)
+            ->where('is_grouping', false)
+            ->orderBy('code')
+            ->get()
+            ->filter(fn (self $account) => self::isBankAccount($account))
+            ->pluck('id')
+            ->all();
+
+        $ids = array_values(array_unique(array_map('intval', array_merge($ids, $named))));
+        if ($includeId && ! in_array($includeId, $ids, true)) {
+            $ids[] = $includeId;
+        }
+        if ($ids === []) {
+            return [];
+        }
+
+        return static::query()
+            ->whereIn('id', $ids)
+            ->where('is_grouping', false)
+            ->orderBy('code')
+            ->get()
+            ->mapWithKeys(fn (self $account) => [$account->id => $account->identifying_label])
+            ->all();
+    }
+
+    public static function defaultBankAccountId(): ?int
+    {
+        foreach (static::bankOptions() as $id => $label) {
+            if (str_contains(self::fold((string) $label), 'SANTANDER')) {
+                return (int) $id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function pettyCashOptions(?int $includeId = null): array
+    {
+        $ids = static::query()
+            ->where('is_active', true)
+            ->where('is_grouping', false)
+            ->orderBy('code')
+            ->get()
+            ->filter(fn (self $account) => self::isPettyCashAccount($account))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if ($includeId && ! in_array($includeId, $ids, true)) {
+            $ids[] = $includeId;
+        }
+        if ($ids === []) {
+            return [];
+        }
+
+        return static::query()
+            ->whereIn('id', $ids)
+            ->where('is_grouping', false)
+            ->orderBy('code')
+            ->get()
+            ->mapWithKeys(fn (self $account) => [$account->id => $account->identifying_label])
+            ->all();
+    }
+
+    public static function defaultPettyCashAccountId(): ?int
+    {
+        foreach (static::pettyCashOptions() as $id => $label) {
+            $name = self::fold((string) $label);
+            if (str_contains($name, 'FONDO FIJO') && str_contains($name, 'ADMIN')) {
+                return (int) $id;
+            }
+        }
+
+        return null;
+    }
+
+    public static function isPettyCashAccount(?self $account): bool
+    {
+        if (! $account || ! $account->is_active || $account->is_grouping) {
+            return false;
+        }
+
+        return str_contains(self::fold($account->name), 'FONDO FIJO');
+    }
+
+    public static function isBankAccount(self $account): bool
+    {
+        if (! $account->is_active || $account->is_grouping) {
+            return false;
+        }
+
+        $name = self::fold($account->name);
+        if (! str_contains($name, 'BANCO')) {
+            return false;
+        }
+
+        foreach (['DESCUBIERTO', 'PRESTAMO', 'ANTICIPO', 'TARJETA'] as $excluded) {
+            if (str_contains($name, $excluded)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function fold(string $name): string
+    {
+        $name = mb_strtoupper(trim($name));
+
+        return strtr($name, [
+            'Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U', 'Ñ' => 'N',
+        ]);
     }
 }

@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\AccountingAccount;
 use App\Models\AccountingEntry;
 use App\Models\AccountingPeriod;
-use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -16,8 +15,6 @@ use RuntimeException;
  */
 final class SupplierInvoiceAccounting
 {
-    /** @var array<int, true>|null */
-    private ?array $payablesGroupLeafIds = null;
     public function payablesAccount(): ?AccountingAccount
     {
         $accounts = AccountingAccount::query()
@@ -50,75 +47,6 @@ final class SupplierInvoiceAccounting
             ->first();
     }
 
-    /**
-     * Haber de la factura: la deuda elegida en el proveedor, o Proveedores a pagar si no eligió.
-     */
-    public function payablesForSupplier(?Supplier $supplier): ?AccountingAccount
-    {
-        $debtId = $supplier?->debt_account_id;
-        if ($debtId && $this->isSelectableDebtAccount((int) $debtId)) {
-            $chosen = AccountingAccount::query()->whereKey($debtId)->first();
-            if ($chosen) {
-                return $chosen;
-            }
-        }
-
-        return $this->payablesAccount();
-    }
-
-    /**
-     * Otras cuentas de proveedores, sin la cuenta general.
-     *
-     * @return array<int, string>
-     */
-    public function supplierDebtOptions(?int $includeId = null): array
-    {
-        $defaultId = $this->payablesAccount()?->id;
-        $options = [];
-        $accounts = AccountingAccount::query()
-            ->where('is_active', true)
-            ->where('is_grouping', false)
-            ->orderBy('code')
-            ->get();
-
-        foreach ($accounts as $account) {
-            if ($defaultId && (int) $account->id === (int) $defaultId) {
-                continue;
-            }
-            if ($this->isAlternativePayables($account) || $this->isUnderPayablesGroup($account)) {
-                $options[$account->id] = $account->identifying_label;
-            }
-        }
-
-        if ($includeId && ! array_key_exists($includeId, $options) && $this->isSelectableDebtAccount($includeId)) {
-            $extra = AccountingAccount::query()->whereKey($includeId)->first();
-            if ($extra) {
-                $options[$extra->id] = $extra->identifying_label;
-            }
-        }
-
-        return $options;
-    }
-
-    public function isSelectableDebtAccount(int $id): bool
-    {
-        $account = AccountingAccount::query()
-            ->whereKey($id)
-            ->where('is_active', true)
-            ->where('is_grouping', false)
-            ->first();
-        if (! $account) {
-            return false;
-        }
-
-        $defaultId = $this->payablesAccount()?->id;
-        if ($defaultId && (int) $account->id === (int) $defaultId) {
-            return false;
-        }
-
-        return $this->isAlternativePayables($account) || $this->isUnderPayablesGroup($account);
-    }
-
     public function postedEntry(SupplierInvoice $invoice): ?AccountingEntry
     {
         return $invoice->accountingEntries()
@@ -134,8 +62,7 @@ final class SupplierInvoiceAccounting
      */
     public function proposedLines(SupplierInvoice $invoice, ?AccountingAccount $payables = null): array
     {
-        $invoice->loadMissing('supplier');
-        $payables = $payables ?: $this->payablesForSupplier($invoice->supplier);
+        $payables = $payables ?: $this->payablesAccount();
         $amount = $this->money((float) $invoice->total_amount);
         $imputation = $invoice->accounting_account_id
             ? AccountingAccount::query()->find($invoice->accounting_account_id)
@@ -179,8 +106,7 @@ final class SupplierInvoiceAccounting
      */
     public function store(SupplierInvoice $invoice, array $rows, bool $edited, ?User $user): AccountingEntry
     {
-        $invoice->loadMissing('supplier');
-        $payables = $this->payablesForSupplier($invoice->supplier);
+        $payables = $this->payablesAccount();
         if (! $payables) {
             throw new RuntimeException('No está la cuenta Proveedores a pagar en el plan de cuentas.');
         }
@@ -285,52 +211,6 @@ final class SupplierInvoiceAccounting
                 throw new RuntimeException('La imputación tiene que ser una cuenta distinta de '.$payables->identifying_label.'.');
             }
         }
-    }
-
-    private function isAlternativePayables(AccountingAccount $account): bool
-    {
-        $name = $this->normalize($account->name);
-        if (str_contains($name, 'ANTICIPO')) {
-            return false;
-        }
-
-        return str_contains($name, 'PROVEEDORES');
-    }
-
-    private function isUnderPayablesGroup(AccountingAccount $account): bool
-    {
-        return isset($this->payablesGroupLeafIds()[(int) $account->id]);
-    }
-
-    /**
-     * @return array<int, true>
-     */
-    private function payablesGroupLeafIds(): array
-    {
-        if ($this->payablesGroupLeafIds !== null) {
-            return $this->payablesGroupLeafIds;
-        }
-
-        $ids = [];
-        $groups = AccountingAccount::query()
-            ->where('is_active', true)
-            ->where('is_grouping', true)
-            ->get()
-            ->filter(fn (AccountingAccount $group) => $this->isPayablesName($group->name));
-        $report = app(AccountingChartReport::class);
-        foreach ($groups as $group) {
-            foreach ($report->descendantAccounts($group->code) as $account) {
-                if (! $account->is_active || $account->is_grouping) {
-                    continue;
-                }
-                if (str_contains($this->normalize($account->name), 'ANTICIPO')) {
-                    continue;
-                }
-                $ids[(int) $account->id] = true;
-            }
-        }
-
-        return $this->payablesGroupLeafIds = $ids;
     }
 
     private function isPayablesName(string $name): bool

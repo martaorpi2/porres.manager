@@ -384,7 +384,7 @@ class SupplierInvoiceCrudController extends CrudController
                         if ($candidates->isEmpty()) {
                             $html .= '<div class="alert alert-warning mb-2">No hay órdenes de pago con saldo imputable del mismo proveedor y moneda. No hace falta que tengan la misma orden de compra.</div>';
                             if ($user instanceof User && $user->canCreatePaymentOrder()) {
-                                $html .= '<a href="'.backpack_url('payment-order/create?supplier_id='.$entry->supplier_id).'" class="btn btn-outline-primary me-1"><i class="la la-plus"></i> Crear orden de pago</a>';
+                                $html .= '<a href="'.backpack_url('payment-order/create?supplier_id='.$entry->supplier_id.'&supplier_invoice_id='.$entry->id).'" class="btn btn-outline-primary me-1"><i class="la la-plus"></i> Crear orden de pago</a>';
                             }
                         } else {
                             $html .= '<a href="'.backpack_url('supplier-invoice/'.$entry->id.'/imputar').'" class="btn btn-primary me-1"><i class="la la-link"></i> Imputar orden de pago a esta factura</a>';
@@ -503,7 +503,7 @@ class SupplierInvoiceCrudController extends CrudController
 
         $invoice = SupplierInvoice::with(['supplier', 'accountingAccount', 'purchaseOrder'])->findOrFail($id);
         $accounting = app(SupplierInvoiceAccounting::class);
-        $payables = $accounting->payablesForSupplier($invoice->supplier);
+        $payables = $accounting->payablesAccount();
         $entry = $accounting->postedEntry($invoice);
         $proposal = $accounting->proposedLines($invoice, $payables);
         $keepsSaved = $entry && $entry->manually_adjusted;
