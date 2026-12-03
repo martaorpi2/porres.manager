@@ -13,6 +13,12 @@ class PaymentOrder extends Model
     use CrudTrait;
     use HasFactory;
 
+    public const METHOD_TRANSFER = 'Transferencia bancaria';
+
+    public const METHOD_PETTY_CASH = 'Fondo fijo';
+
+    public const METHOD_CHECK = 'Cheques';
+
     /*
     |--------------------------------------------------------------------------
     | GLOBAL VARIABLES
@@ -39,6 +45,19 @@ class PaymentOrder extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (self $paymentOrder): void {
+            if (! $paymentOrder->funds_account_id) {
+                return;
+            }
+            if ($paymentOrder->exists && ! $paymentOrder->isDirty('funds_account_id')) {
+                return;
+            }
+            $label = AccountingAccount::query()->whereKey($paymentOrder->funds_account_id)->first()?->identifying_label;
+            if ($label) {
+                $paymentOrder->bank = $label;
+            }
+        });
+
         static::created(function (self $paymentOrder): void {
             if (!$paymentOrder->purchase_order_id) {
                 return;
@@ -124,6 +143,30 @@ class PaymentOrder extends Model
     public function opDetails()
     {
         return $this->hasMany(OpDetail::class, 'payment_order_id')->orderBy('id');
+    }
+
+    public function checks()
+    {
+        return $this->hasMany(PaymentOrderCheck::class)->orderBy('id');
+    }
+
+    /**
+     * @param  list<array{number: string, payment_date: string, amount: string}>  $rows
+     */
+    public function syncChecks(array $rows): void
+    {
+        $this->checks()->delete();
+        if ($this->payment_method !== self::METHOD_CHECK) {
+            return;
+        }
+
+        foreach ($rows as $row) {
+            $this->checks()->create([
+                'number' => $row['number'],
+                'payment_date' => $row['payment_date'],
+                'amount' => $row['amount'],
+            ]);
+        }
     }
 
     public function supplierInvoices(): BelongsToMany
@@ -223,6 +266,20 @@ class PaymentOrder extends Model
     public function isAnticipo(): bool
     {
         return $this->billing_kind === 'anticipo';
+    }
+
+    public function isPartial(): bool
+    {
+        return $this->billing_kind === 'parcial';
+    }
+
+    public function billingKindLabel(): string
+    {
+        return match ($this->billing_kind) {
+            'anticipo' => 'Anticipo',
+            'parcial' => 'Pago parcial',
+            default => 'Normal',
+        };
     }
 
     public function isAnnulled(): bool

@@ -64,7 +64,7 @@ class SupplierRequest extends FormRequest
             'cvu' => 'CBU/CVU',
             'alias' => 'alias',
             'supplier_heading_id' => 'rubro',
-            'accounting_account_id' => 'cuenta contable',
+            'accounting_account_id' => 'imputación contable',
         ];
     }
 

@@ -67,11 +67,16 @@ Route::group([
     Route::crud('purchase-order', 'PurchaseOrderCrudController');
     Route::get('purchase-order/{id}/pdf', 'PurchaseOrderCrudController@generatePdf')->name('purchase-order.pdf');
     Route::crud('payment-order', 'PaymentOrderCrudController');
+    Route::get('payment-order/{id}/asiento', 'PaymentOrderCrudController@showEntry')->whereNumber('id')->name('payment-order.asiento');
+    Route::post('payment-order/{id}/asiento', 'PaymentOrderCrudController@storeEntry')->whereNumber('id')->name('payment-order.asiento.store');
     Route::get('payment-order/{id}/pdf', 'PaymentOrderCrudController@generatePdf')->name('payment-order.pdf');
     Route::get('payment-order/{id}/anular', 'PaymentOrderCrudController@showAnularForm')->name('payment-order.anular');
     Route::post('payment-order/{id}/anular', 'PaymentOrderCrudController@anular')->name('payment-order.anular.store');
     Route::get('payment-order/{id}/imputar', 'PaymentOrderCrudController@showImputeForm')->name('payment-order.imputar');
     Route::post('payment-order/{id}/imputar', 'PaymentOrderCrudController@storeImputation')->name('payment-order.imputar.store');
+    Route::get('supplier-invoice/ordenes', 'SupplierInvoiceCrudController@purchaseOrders')->name('supplier-invoice.ordenes');
+    Route::get('supplier-invoice/{id}/asiento', 'SupplierInvoiceCrudController@showEntry')->whereNumber('id')->name('supplier-invoice.asiento');
+    Route::post('supplier-invoice/{id}/asiento', 'SupplierInvoiceCrudController@storeEntry')->whereNumber('id')->name('supplier-invoice.asiento.store');
     Route::get('supplier-invoice/{id}/imputar', 'SupplierInvoiceCrudController@showImputeForm')->name('supplier-invoice.imputar');
     Route::post('supplier-invoice/{id}/imputar', 'SupplierInvoiceCrudController@storeImputation')->name('supplier-invoice.imputar.store');
     Route::crud('supplier-invoice', 'SupplierInvoiceCrudController');

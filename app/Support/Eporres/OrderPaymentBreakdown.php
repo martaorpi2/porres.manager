@@ -71,6 +71,7 @@ final class OrderPaymentBreakdown
             + (float) $order->surcharge_amountCard
             + $splitCard;
         $explicit = $lateFee + $otherExplicit;
+        $capitalizedLate = self::capitalizedLateOfPlan($order);
         $discount = (float) $order->discount_amount;
         $lostBeca = $reportePagosDia ? self::lostTariffDiscount($order) : 0.0;
         if ($lostBeca > 0.005) {
@@ -79,7 +80,12 @@ final class OrderPaymentBreakdown
         $grant = (float) $order->grant_amount;
         $paid = round((float) $order->amount_paid, 2);
 
-        if ($explicit > 0.005) {
+        if ($capitalizedLate > 0.005 && $explicit <= 0.005) {
+            $owed = round(max(0, $pure - $discount - $grant + $planFinancing), 2);
+            $room = round(max(0, $paid - $owed), 2);
+            $interestLateFee = round(min($capitalizedLate, $room), 2);
+            $interestOther = 0.0;
+        } elseif ($explicit > 0.005) {
             $interestLateFee = $lateFee;
             $interestOther = $otherExplicit;
         } else {
@@ -166,6 +172,43 @@ final class OrderPaymentBreakdown
         }
 
         return null;
+    }
+
+    /**
+     * Mora de la cuota original que el plan capitalizó al abrirse.
+     * ePorres la guarda en orders_pend_plan (tipo Interes) y deja
+     * surcharge_amount en cero, así que no es un recargo del medio.
+     */
+    private static function capitalizedLateOfPlan(Order $order): float
+    {
+        $paidByPlan = trim((string) ($order->payment_type ?? '')) === ReportePagosDiaCriteria::PAYMENT_TYPE_PLAN;
+        if (! $paidByPlan && ! $order->relationLoaded('pend_plans')) {
+            return 0.0;
+        }
+
+        $lines = $order->relationLoaded('pend_plans')
+            ? $order->pend_plans
+            : $order->pend_plans()->get(['type', 'amount', 'state']);
+
+        if (! $paidByPlan) {
+            if ($lines->isEmpty()) {
+                return 0.0;
+            }
+            foreach ($lines as $line) {
+                if (strcasecmp((string) ($line->state ?? ''), ReportePagosDiaCriteria::PEND_PLAN_STATE_PAID) !== 0) {
+                    return 0.0;
+                }
+            }
+        }
+
+        $late = 0.0;
+        foreach ($lines as $line) {
+            if (strcasecmp((string) ($line->type ?? ''), 'Interes') === 0) {
+                $late += (float) ($line->amount ?? 0);
+            }
+        }
+
+        return round($late, 2);
     }
 
     private static function planFinancingAmount(Order $order): float

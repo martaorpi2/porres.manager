@@ -7,16 +7,21 @@ use App\Http\Requests\PaymentOrderRequest;
 use App\Models\AccountingAccount;
 use App\Models\OpDetail;
 use App\Models\PaymentOrder;
+use App\Models\PaymentOrderCheck;
 use App\Models\Remito;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\AccountingOutflowService;
+use App\Services\PaymentOrderAccounting;
 use App\Services\PaymentOrderInvoiceImputationService;
+use App\Services\SupplierInvoiceAccounting;
 use Backpack\CRUD\app\Http\Controllers\CrudController;
 use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 /**
  * Class PaymentOrderCrudController
@@ -25,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PaymentOrderCrudController extends CrudController
 {
+    /** @var list<array{id: int, open: string, total: string}> */
+    protected array $invoiceAmountChoices = [];
     use \Backpack\CRUD\app\Http\Controllers\Operations\ListOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\CreateOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\ShowOperation;
@@ -109,9 +116,10 @@ class PaymentOrderCrudController extends CrudController
             'label' => 'Tipo',
             'type' => 'closure',
             'function' => function ($entry) {
-                return $entry->billing_kind === 'anticipo'
-                    ? '<span class="badge bg-info">Anticipo</span>'
-                    : '<span class="badge bg-secondary">Normal</span>';
+                $label = $entry->billingKindLabel();
+                $class = $entry->billing_kind === 'anticipo' ? 'bg-info' : ($entry->isPartial() ? 'bg-warning' : 'bg-secondary');
+
+                return '<span class="badge '.$class.'">'.e($label).'</span>';
             },
             'escaped' => false,
         ]);
@@ -237,11 +245,12 @@ class PaymentOrderCrudController extends CrudController
             }
 
             app(AccountingOutflowService::class)->syncForPaymentOrder($item);
+            $this->syncPartialPayment($item);
+            $item->syncChecks(PaymentOrderCheck::rowsFromInput($request->input('checks')));
 
             \Alert::success(trans('backpack::crud.insert_success'))->flash();
-            $this->crud->setSaveAction();
 
-            return $this->crud->performSaveAction($item->getKey());
+            return redirect()->to(backpack_url('payment-order/'.$item->getKey().'/asiento'));
         });
     }
 
@@ -291,14 +300,29 @@ class PaymentOrderCrudController extends CrudController
             'type' => 'select_from_array',
             'options' => [
                 'normal' => 'Normal (cancela deuda al imputarse a la factura)',
+                'parcial' => 'Pago parcial',
                 'anticipo' => 'Anticipo (pago sin factura; genera crédito hasta imputar)',
             ],
             'default' => 'normal',
             'allows_null' => false,
-            'hint' => 'Anticipo: el pago puede imputarse después. Igual debe quedar asociado a una factura o a un remito.',
+            'hint' => 'Pago parcial: el monto es la parte que se paga ahora. Arranca en el saldo de la factura y se puede bajar.',
         ]);
         $this->addSupportDocumentFields($entry instanceof PaymentOrder ? $entry : null, $purchaseOrderId ? (int) $purchaseOrderId : null, $supplierId ? (int) $supplierId : null);
-        CRUD::field('total_amount')->label('Monto Total')->default($defaultTotal);
+        CRUD::addField([
+            'name' => 'total_amount',
+            'label' => 'Monto Total',
+            'type' => 'number',
+            'default' => $defaultTotal,
+            'attributes' => ['step' => '0.01', 'min' => '0.01', 'id' => 'total_amount'],
+            'hint' => 'En pago parcial se puede modificar. No puede superar el saldo de la factura ni el total de la orden de compra.',
+        ]);
+        CRUD::addField([
+            'name' => 'partial_amount_script',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'value' => $this->partialAmountScript(),
+        ]);
         CRUD::addField([
             'name' => 'status',
             'label' => 'Estado',
@@ -388,63 +412,97 @@ class PaymentOrderCrudController extends CrudController
                 'placeholder' => 'Ingrese observaciones adicionales...'
             ],
         ]);
+        $savedFundsId = $entry instanceof PaymentOrder && $entry->exists && $entry->funds_account_id
+            ? (int) $entry->funds_account_id
+            : null;
+        $savedFunds = $savedFundsId ? AccountingAccount::query()->find($savedFundsId) : null;
+        $paymentMethod = PaymentOrder::METHOD_TRANSFER;
+        if ($entry instanceof PaymentOrder && $entry->exists) {
+            if ($entry->payment_method === PaymentOrder::METHOD_CHECK) {
+                $paymentMethod = PaymentOrder::METHOD_CHECK;
+            } elseif ($entry->payment_method === PaymentOrder::METHOD_PETTY_CASH || AccountingAccount::isPettyCashAccount($savedFunds)) {
+                $paymentMethod = PaymentOrder::METHOD_PETTY_CASH;
+            }
+        }
+        $fundOptions = $paymentMethod === PaymentOrder::METHOD_PETTY_CASH
+            ? AccountingAccount::pettyCashOptions($savedFundsId)
+            : AccountingAccount::bankOptions($savedFundsId);
+        $defaultFundsId = $savedFundsId ?: (
+            $paymentMethod === PaymentOrder::METHOD_PETTY_CASH
+                ? AccountingAccount::defaultPettyCashAccountId()
+                : AccountingAccount::defaultBankAccountId()
+        );
+
         CRUD::addField([
             'name' => 'payment_method',
             'label' => 'Forma de Pago',
-            'type' => 'text',
-            'attributes' => [
-                'placeholder' => 'Ej: Transferencia, Cheque, Efectivo, etc.'
+            'type' => 'select_from_array',
+            'options' => [
+                PaymentOrder::METHOD_TRANSFER => PaymentOrder::METHOD_TRANSFER,
+                PaymentOrder::METHOD_CHECK => PaymentOrder::METHOD_CHECK,
+                PaymentOrder::METHOD_PETTY_CASH => PaymentOrder::METHOD_PETTY_CASH,
             ],
+            'default' => $paymentMethod,
+            'allows_null' => false,
         ]);
         CRUD::addField([
-            'name' => 'bank',
-            'label' => 'Banco',
-            'type' => 'text',
-            'attributes' => [
-                'placeholder' => 'Ej: Banco Nación, Banco Provincia, etc.'
-            ],
+            'name' => 'funds_account_id',
+            'label' => $paymentMethod === PaymentOrder::METHOD_PETTY_CASH ? 'Fondo fijo' : 'Banco',
+            'type' => 'select_from_array',
+            'options' => $fundOptions,
+            'allows_null' => true,
+            'default' => $defaultFundsId,
+            'wrapper' => ['id' => 'funds-account-field'],
         ]);
-
-        $outflowService = app(AccountingOutflowService::class);
-        $chartLoaded = $outflowService->chartIsLoaded();
-        $defaultImputationId = $entry instanceof PaymentOrder && $entry->exists
-            ? $entry->imputation_account_id
-            : $outflowService->suggestedImputationAccountId($purchaseOrder, $supplierId ? (int) $supplierId : null);
-        $defaultFundsId = $entry instanceof PaymentOrder && $entry->exists
-            ? $entry->funds_account_id
-            : null;
-
+        CRUD::addField([
+            'name' => 'payment_method_accounts_script',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'value' => $this->paymentMethodAccountsScript(),
+        ]);
+        $savedChecks = is_array(old('checks'))
+            ? PaymentOrderCheck::rowsFromInput(old('checks'))
+            : ($entry instanceof PaymentOrder && $entry->exists
+                ? $entry->checks()->get()->map(fn (PaymentOrderCheck $check) => [
+                    'number' => $check->number,
+                    'payment_date' => $check->payment_date?->toDateString(),
+                    'amount' => number_format((float) $check->amount, 2, '.', ''),
+                ])->all()
+                : []);
+        CRUD::addField([
+            'name' => 'checks_loader',
+            'type' => 'custom_html',
+            'label' => false,
+            'wrapper' => false,
+            'value' => view('admin.payment-order.checks', [
+                'prefix' => 'payment',
+                'methodName' => 'payment_method',
+                'amountName' => 'total_amount',
+                'fieldName' => 'checks',
+                'method' => $paymentMethod,
+                'checks' => $savedChecks,
+            ])->render(),
+        ]);
+        $payables = app(SupplierInvoiceAccounting::class)->payablesAccount();
         CRUD::addField([
             'name' => 'accounting_outflow_hint',
             'label' => 'Impacto contable del egreso',
             'type' => 'custom_html',
-            'value' => $chartLoaded
-                ? '<div class="alert alert-info mb-0"><p class="mb-1">Al <strong>ejecutar</strong> la OP se genera un <strong>egreso</strong> (movimiento de fondos) y, con el plan cargado, el asiento: Banco disminuye / cuenta de imputación aumenta.</p><p class="mb-0 small">También puede registrar el egreso a mano desde Egresos, o respaldarlo con un comprobante interno.</p></div>'
-                : '<div class="alert alert-warning mb-0"><p class="mb-1">Todavía no hay un plan de cuentas activo. Puede guardar la OP igual.</p><p class="mb-0 small">Cuando cargue las cuentas en <strong>Proveedores → Cuentas contables</strong>, el egreso pedirá cuenta de imputación (gasto o bien) y cuenta de fondos (caja/banco) y generará el asiento.</p></div>',
+            'value' => $payables
+                ? '<div class="alert alert-info mb-0"><p class="mb-0">Con la factura cargada, la orden de pago imputa a <strong>'.e($payables->identifying_label).'</strong>. Al ejecutarla, el debe es Proveedores y el haber es el banco o el fondo fijo.</p></div>'
+                : '<div class="alert alert-warning mb-0"><p class="mb-0">No está la cuenta Proveedores en el plan de cuentas. No se puede generar la orden de pago.</p></div>',
         ]);
         CRUD::addField([
             'name' => 'imputation_account_id',
-            'label' => 'Cuenta de imputación (egreso)',
+            'label' => 'Cuenta de imputación',
             'type' => 'select_from_array',
-            'options' => AccountingAccount::optionsForSelect($defaultImputationId ? (int) $defaultImputationId : null),
-            'allows_null' => true,
-            'default' => $defaultImputationId,
-            'hint' => $chartLoaded
-                ? 'Obligatoria con el plan cargado. Ej.: Útiles y papelería, Servicios de comunicaciones, Equipamiento informático, Honorarios profesionales. Si hay factura de la OC con cuenta, se propone esa.'
-                : 'Opcional hasta cargar el plan de cuentas. Si la factura o el proveedor ya tienen cuenta, se propone aquí.',
+            'options' => $payables ? [$payables->id => $payables->identifying_label] : [],
+            'allows_null' => false,
+            'default' => $payables?->id,
+            'value' => $payables?->id,
+            'hint' => 'Si la factura ya está cargada, la imputación es Proveedores. Sin factura no se puede generar la orden de pago.',
         ]);
-        CRUD::addField([
-            'name' => 'funds_account_id',
-            'label' => 'Cuenta de fondos (origen)',
-            'type' => 'select_from_array',
-            'options' => AccountingAccount::optionsForSelect($defaultFundsId ? (int) $defaultFundsId : null),
-            'allows_null' => true,
-            'default' => $defaultFundsId,
-            'hint' => $chartLoaded
-                ? 'Caja o Banco de donde sale el dinero. Obligatoria para dejar la OP en estado Ejecutada (así se puede generar el asiento).'
-                : 'Opcional hasta cargar el plan de cuentas (Caja o Banco).',
-        ]);
-
         CRUD::addField([
             'name' => 'payment_date',
             'label' => 'Fecha de Pago',
@@ -551,11 +609,12 @@ class PaymentOrderCrudController extends CrudController
             );
 
             app(AccountingOutflowService::class)->syncForPaymentOrder($this->crud->entry);
+            $this->syncPartialPayment($this->crud->entry);
+            $this->crud->entry->syncChecks(PaymentOrderCheck::rowsFromInput($request->input('checks')));
 
             \Alert::success(trans('backpack::crud.update_success'))->flash();
-            $this->crud->setSaveAction();
 
-            return $this->crud->performSaveAction($this->crud->entry->getKey());
+            return redirect()->to(backpack_url('payment-order/'.$this->crud->entry->getKey().'/asiento'));
         });
     }
 
@@ -609,7 +668,7 @@ class PaymentOrderCrudController extends CrudController
      */
     protected function setupShowOperation()
     {
-        CRUD::addClause('with', ['opDetails', 'supplierInvoices', 'supplierInvoice.supplier', 'remito.supplier', 'imputationAccount', 'fundsAccount', 'accountingEntries.lines.account', 'internalVouchers', 'fundMovements', 'supplier', 'purchase_order.supplier', 'purchase_order.purchaseRequest']);
+        CRUD::addClause('with', ['opDetails', 'checks', 'supplierInvoices', 'supplierInvoice.supplier', 'remito.supplier', 'imputationAccount', 'fundsAccount', 'accountingEntries.lines.account', 'internalVouchers', 'fundMovements', 'supplier', 'purchase_order.supplier', 'purchase_order.purchaseRequest']);
 
         // Configurar las columnas que se mostrarán en la vista de detalles
         CRUD::column('payment_number')->label('Número de Orden de Pago');
@@ -644,9 +703,12 @@ class PaymentOrderCrudController extends CrudController
             'label' => 'Tipo',
             'type' => 'closure',
             'function' => function ($entry) {
-                return $entry->billing_kind === 'anticipo'
-                    ? '<span class="badge bg-info">Anticipo (crédito hasta imputar a factura)</span>'
-                    : '<span class="badge bg-secondary">Normal</span>';
+                $label = $entry->billingKindLabel();
+                if ($entry->billing_kind === 'anticipo') {
+                    $label = 'Anticipo (crédito hasta imputar a factura)';
+                }
+
+                return e($label);
             },
             'escaped' => false,
         ]);
@@ -771,6 +833,24 @@ class PaymentOrderCrudController extends CrudController
         ]);
         
         CRUD::column('payment_method')->label('Forma de Pago');
+        CRUD::addColumn([
+            'name' => 'checks',
+            'label' => 'Cheques',
+            'type' => 'closure',
+            'escaped' => false,
+            'function' => function (PaymentOrder $entry) {
+                $checks = $entry->relationLoaded('checks') ? $entry->checks : $entry->checks()->get();
+                if ($checks->isEmpty()) {
+                    return '—';
+                }
+                $html = '<ul class="mb-0 ps-3">';
+                foreach ($checks as $check) {
+                    $html .= '<li>Nº '.e($check->number).' · '.e($check->payment_date?->format('d/m/Y')).' · $'.number_format((float) $check->amount, 2, ',', '.').'</li>';
+                }
+
+                return $html.'</ul>';
+            },
+        ]);
         CRUD::column('bank')->label('Banco');
         CRUD::addColumn([
             'name' => 'payment_date',
@@ -926,33 +1006,45 @@ class PaymentOrderCrudController extends CrudController
     protected function addSupportDocumentFields(?PaymentOrder $entry, ?int $purchaseOrderId, ?int $supplierId): void
     {
         $invoiceQuery = SupplierInvoice::query()->with('supplier')->orderByDesc('invoice_date')->orderByDesc('id');
-        $remitoQuery = Remito::query()->with('supplier')->orderByDesc('date')->orderByDesc('id');
         if ($purchaseOrderId) {
             $invoiceQuery->where('purchase_order_id', $purchaseOrderId);
-            $remitoQuery->where('purchase_order_id', $purchaseOrderId);
         } elseif ($supplierId) {
             $invoiceQuery->where('supplier_id', $supplierId);
-            $remitoQuery->where('supplier_id', $supplierId);
         }
 
         $invoices = $invoiceQuery->get();
-        $remitos = $remitoQuery->get();
         if ($entry?->supplier_invoice_id && ! $invoices->contains('id', $entry->supplier_invoice_id)) {
             $currentInvoice = SupplierInvoice::query()->with('supplier')->find($entry->supplier_invoice_id);
             if ($currentInvoice) {
                 $invoices->prepend($currentInvoice);
             }
         }
-        if ($entry?->remito_id && ! $remitos->contains('id', $entry->remito_id)) {
-            $currentRemito = Remito::query()->with('supplier')->find($entry->remito_id);
-            if ($currentRemito) {
-                $remitos->prepend($currentRemito);
+
+        $selectedInvoiceId = $entry?->supplier_invoice_id ? (int) $entry->supplier_invoice_id : null;
+        if (! $selectedInvoiceId && request()->filled('supplier_invoice_id')) {
+            $selectedInvoiceId = (int) request()->get('supplier_invoice_id');
+        }
+        if ($selectedInvoiceId && ! $invoices->contains('id', $selectedInvoiceId)) {
+            $selectedInvoice = SupplierInvoice::query()->with('supplier')->find($selectedInvoiceId);
+            if ($selectedInvoice) {
+                $invoices->prepend($selectedInvoice);
             }
         }
 
+        $appliedByInvoice = $entry?->exists
+            ? DB::table('payment_order_invoice')->where('payment_order_id', $entry->id)->pluck('amount_applied', 'supplier_invoice_id')
+            : collect();
+        $this->invoiceAmountChoices = $invoices->map(function (SupplierInvoice $invoice) use ($appliedByInvoice) {
+            $open = $invoice->openBalance() + (float) ($appliedByInvoice[$invoice->id] ?? 0);
+
+            return [
+                'id' => (int) $invoice->id,
+                'open' => number_format($open, 2, '.', ''),
+                'total' => number_format((float) $invoice->total_amount, 2, '.', ''),
+            ];
+        })->values()->all();
+
         $invoiceOptions = $invoices->mapWithKeys(fn (SupplierInvoice $invoice) => [$invoice->id => $invoice->identifying_label])->all();
-        $remitoOptions = $remitos->mapWithKeys(fn (Remito $remito) => [$remito->id => $remito->identifying_label])->all();
-        $kind = $entry?->support_document_kind ?: 'factura';
 
         CRUD::addField([
             'name' => 'support_document_kind',
@@ -960,52 +1052,24 @@ class PaymentOrderCrudController extends CrudController
             'type' => 'select_from_array',
             'options' => [
                 'factura' => 'Factura',
-                'remito' => 'Remito',
             ],
-            'default' => $kind,
-            'value' => $entry?->support_document_kind,
+            'default' => 'factura',
+            'value' => 'factura',
             'allows_null' => false,
-            'hint' => 'La orden de pago debe quedar asociada a una factura o a un remito.',
-            'attributes' => ['id' => 'support_document_kind'],
+            'hint' => 'Sin una factura cargada no se puede generar la orden de pago.',
         ]);
         CRUD::addField([
             'name' => 'supplier_invoice_id',
             'label' => 'Factura',
             'type' => 'select_from_array',
             'options' => $invoiceOptions,
-            'default' => $entry?->supplier_invoice_id,
+            'default' => $selectedInvoiceId,
+            'value' => $selectedInvoiceId,
             'allows_null' => true,
             'wrapper' => ['class' => 'form-group col-sm-12 js-op-doc-factura'],
-        ]);
-        CRUD::addField([
-            'name' => 'remito_id',
-            'label' => 'Remito',
-            'type' => 'select_from_array',
-            'options' => $remitoOptions,
-            'default' => $entry?->remito_id,
-            'allows_null' => true,
-            'wrapper' => ['class' => 'form-group col-sm-12 js-op-doc-remito'],
-        ]);
-        CRUD::addField([
-            'name' => 'support_document_script',
-            'type' => 'custom_html',
-            'value' => <<<'HTML'
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    var kind = document.querySelector("[name=support_document_kind]");
-    var factura = document.querySelector(".js-op-doc-factura");
-    var remito = document.querySelector(".js-op-doc-remito");
-    if (!kind || !factura || !remito) return;
-    function toggle() {
-        var isFactura = kind.value !== "remito";
-        factura.style.display = isFactura ? "" : "none";
-        remito.style.display = isFactura ? "none" : "";
-    }
-    kind.addEventListener("change", toggle);
-    toggle();
-});
-</script>
-HTML,
+            'hint' => $invoiceOptions === []
+                ? 'No hay facturas cargadas. Cargue la factura antes de generar la orden de pago.'
+                : 'Elegí la factura cargada. La cuenta de imputación queda en Proveedores.',
         ]);
     }
 
@@ -1017,7 +1081,7 @@ HTML,
 
         if ($invoices->isEmpty()) {
             return '<div class="alert alert-warning mb-0"><p class="mb-1"><strong>Facturas en esta OC:</strong> todavía no hay facturas de proveedor vinculadas a esta orden de compra.</p>'
-                . '<p class="mb-0 small text-muted">Registrelas en <strong>Facturas proveedor</strong> (con esta OC asociada) para poder imputar pagos.</p></div>';
+                . '<p class="mb-0 small text-muted">Sin una factura cargada no se puede generar la orden de pago.</p></div>';
         }
 
         $html = '<div class="card border-secondary mb-0"><div class="card-header py-2"><strong><i class="la la-file-invoice-dollar"></i> Facturas vinculadas a esta OC</strong></div>';
@@ -1033,6 +1097,88 @@ HTML,
         $html .= '<div class="p-2 small text-muted mb-0">Para aplicar esta u otras OP a una factura use <strong>Facturas proveedor</strong> → Ver → <em>Imputar orden de pago</em>, o <strong>Imputar a factura</strong> en esta orden de pago (después de guardar).</div></div></div>';
 
         return $html;
+    }
+
+    protected function paymentMethodAccountsScript(): string
+    {
+        $banks = AccountingAccount::bankOptions();
+        $funds = AccountingAccount::pettyCashOptions();
+        $payload = json_encode([
+            'transfer' => PaymentOrder::METHOD_TRANSFER,
+            'petty' => PaymentOrder::METHOD_PETTY_CASH,
+            'banks' => $this->accountChoices($banks),
+            'funds' => $this->accountChoices($funds),
+            'defaultBank' => AccountingAccount::defaultBankAccountId(),
+            'defaultFund' => AccountingAccount::defaultPettyCashAccountId(),
+        ], JSON_UNESCAPED_UNICODE);
+
+        return <<<HTML
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var config = {$payload};
+    var methodSelect = document.querySelector('[name="payment_method"]');
+    var accountSelect = document.querySelector('[name="funds_account_id"]');
+    if (!methodSelect || !accountSelect) {
+        return;
+    }
+
+    function refill(choices, selected, label) {
+        accountSelect.dataset.silent = '1';
+        accountSelect.innerHTML = '';
+        var empty = document.createElement('option');
+        empty.value = '';
+        empty.textContent = '—';
+        accountSelect.appendChild(empty);
+        choices.forEach(function (choice) {
+            var option = document.createElement('option');
+            option.value = String(choice.id);
+            option.textContent = choice.label;
+            if (String(choice.id) === String(selected)) {
+                option.selected = true;
+            }
+            accountSelect.appendChild(option);
+        });
+        var group = document.getElementById('funds-account-field');
+        var fieldLabel = group ? group.querySelector('label') : null;
+        if (fieldLabel) {
+            fieldLabel.textContent = label;
+        }
+        if (window.jQuery && jQuery(accountSelect).hasClass('select2-hidden-accessible')) {
+            jQuery(accountSelect).val(selected ? String(selected) : '').trigger('change');
+        }
+        delete accountSelect.dataset.silent;
+    }
+
+    function applyMethod() {
+        if (methodSelect.value === config.petty) {
+            refill(config.funds, config.defaultFund, 'Fondo fijo');
+            return;
+        }
+        refill(config.banks, config.defaultBank, 'Banco');
+    }
+
+    if (window.jQuery) {
+        jQuery(methodSelect).on('change', applyMethod);
+    } else {
+        methodSelect.addEventListener('change', applyMethod);
+    }
+});
+</script>
+HTML;
+    }
+
+    /**
+     * @param  array<int, string>  $options
+     * @return list<array{id: int, label: string}>
+     */
+    protected function accountChoices(array $options): array
+    {
+        $choices = [];
+        foreach ($options as $id => $label) {
+            $choices[] = ['id' => (int) $id, 'label' => $label];
+        }
+
+        return $choices;
     }
 
     /**
@@ -1059,39 +1205,165 @@ HTML,
         return $html;
     }
 
+    protected function partialAmountScript(): string
+    {
+        $payload = json_encode($this->invoiceAmountChoices, JSON_UNESCAPED_UNICODE);
+
+        return <<<HTML
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var invoices = {$payload};
+    var kind = document.querySelector('[name="billing_kind"]');
+    var invoice = document.querySelector('[name="supplier_invoice_id"]');
+    var amount = document.querySelector('[name="total_amount"]');
+    if (!kind || !amount) {
+        return;
+    }
+
+    function choice() {
+        if (!invoice) {
+            return null;
+        }
+        return invoices.find(function (row) {
+            return String(row.id) === String(invoice.value);
+        }) || null;
+    }
+
+    function fill() {
+        var row = choice();
+        if (!row) {
+            return;
+        }
+        amount.value = kind.value === 'parcial' ? row.open : row.total;
+    }
+
+    function onKind() {
+        if (kind.value === 'parcial' || kind.value === 'normal') {
+            fill();
+        }
+    }
+
+    if (window.jQuery) {
+        jQuery(kind).on('change', onKind);
+        if (invoice) {
+            jQuery(invoice).on('change', function () {
+                if (kind.value === 'parcial') {
+                    fill();
+                }
+            });
+        }
+    } else {
+        kind.addEventListener('change', onKind);
+        if (invoice) {
+            invoice.addEventListener('change', function () {
+                if (kind.value === 'parcial') {
+                    fill();
+                }
+            });
+        }
+    }
+});
+</script>
+HTML;
+    }
+
+    protected function syncPartialPayment(PaymentOrder $order): void
+    {
+        if (! $order->isPartial() || $order->status === 'Anulada' || ! $order->supplier_invoice_id) {
+            return;
+        }
+
+        $invoice = SupplierInvoice::query()->find($order->supplier_invoice_id);
+        if (! $invoice) {
+            return;
+        }
+
+        $order->supplierInvoices()->detach();
+        app(PaymentOrderInvoiceImputationService::class)->apply(
+            $order,
+            $invoice,
+            (float) $order->total_amount,
+            $order->payment_date?->toDateString() ?: $order->date?->toDateString() ?: now()->toDateString()
+        );
+    }
+
+    public function showEntry(int $id)
+    {
+        $user = backpack_user();
+        if (! $user instanceof User || ! $user->canCreatePaymentOrder()) {
+            abort(403, 'No tienes permiso para ver el asiento de la orden de pago.');
+        }
+
+        $order = PaymentOrder::with(['supplier', 'fundsAccount', 'imputationAccount', 'supplierInvoice'])->findOrFail($id);
+        $this->data['title'] = 'Asiento de la orden de pago '.$order->payment_number;
+        $this->data['breadcrumbs'] = [
+            trans('backpack::crud.admin') => backpack_url('dashboard'),
+            'Ordenes de pago' => backpack_url('payment-order'),
+            $order->payment_number => backpack_url('payment-order/'.$order->id.'/show'),
+            'Asiento' => false,
+        ];
+        foreach (app(PaymentOrderAccounting::class)->present($order) as $key => $value) {
+            $this->data[$key] = $value;
+        }
+
+        return view('admin.payment-order.entry', $this->data);
+    }
+
+    public function storeEntry(int $id, Request $request)
+    {
+        $user = backpack_user();
+        if (! $user instanceof User || ! $user->canCreatePaymentOrder()) {
+            abort(403, 'No tienes permiso para registrar el asiento de la orden de pago.');
+        }
+
+        $order = PaymentOrder::with(['supplier', 'fundsAccount'])->findOrFail($id);
+        $accounting = app(PaymentOrderAccounting::class);
+        $edited = $request->boolean('edited');
+        $existing = $accounting->postedEntry($order);
+
+        if (! $edited && $existing && $existing->manually_adjusted) {
+            \Alert::success('El asiento '.$existing->entry_number.' se mantiene como fue editado.')->flash();
+
+            return redirect()->to(backpack_url('payment-order/'.$order->id.'/show'));
+        }
+
+        try {
+            $entry = $accounting->store($order, (array) $request->input('lines', []), $edited, $user);
+        } catch (RuntimeException $exception) {
+            return redirect()
+                ->to(backpack_url('payment-order/'.$order->id.'/asiento?editar=1'))
+                ->withInput()
+                ->withErrors(['lines' => $exception->getMessage()]);
+        }
+
+        \Alert::success('El asiento '.$entry->entry_number.' quedó registrado.')->flash();
+
+        return redirect()->to(backpack_url('payment-order/'.$order->id.'/show'));
+    }
+
     /**
-     * Cuentas propuestas en la OP. El asiento se registra en el egreso confirmado.
+     * Cuentas propuestas en la OP. El asiento se confirma en la pantalla de la orden de pago.
      */
     protected function htmlPaymentOrderAccountingOutflow(PaymentOrder $paymentOrder): string
     {
         $service = app(AccountingOutflowService::class);
-        $preview = $service->previewLines($paymentOrder);
-        $html = '<p class="small mb-2">Cuentas de la OP (se copian al egreso al ejecutarla). El asiento de Caja/Banco se genera al <strong>confirmar el egreso</strong>.</p>';
+        $preview = app(PaymentOrderAccounting::class)->proposedLines($paymentOrder);
+        $html = '<p class="small mb-2">Debe Proveedores y haber el medio de pago. Se confirma con Guardar o Editar.</p>';
+        $html .= '<p class="mb-2"><a class="btn btn-sm btn-outline-primary" href="'.e(backpack_url('payment-order/'.$paymentOrder->id.'/asiento')).'">Ver asiento</a></p>';
         $html .= '<div class="table-responsive mb-2"><table class="table table-sm table-bordered mb-0"><thead><tr>'
-            . '<th>Concepto</th><th>Cuenta</th><th>Efecto</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>';
+            . '<th>Cuenta</th><th class="text-end">Debe</th><th class="text-end">Haber</th></tr></thead><tbody>';
         foreach ($preview as $line) {
-            $html .= '<tr><td>'.e(ucfirst($line['role'])).'</td><td>'.e($line['account']).'</td><td>'.e($line['effect']).'</td>'
-                . '<td class="text-end">$'.number_format((float) $line['debit'], 2).'</td>'
-                . '<td class="text-end">$'.number_format((float) $line['credit'], 2).'</td></tr>';
+            $html .= '<tr><td>'.e($line['label']).'</td>'
+                . '<td class="text-end">'.e($line['debit']).'</td>'
+                . '<td class="text-end">'.e($line['credit']).'</td></tr>';
         }
         $html .= '</tbody></table></div>';
 
-        $legacy = $paymentOrder->relationLoaded('accountingEntries')
-            ? $paymentOrder->accountingEntries
-            : $paymentOrder->accountingEntries()->with('lines.account')->get();
-        if ($legacy->isNotEmpty()) {
-            $html .= '<p class="small mb-1"><strong>Asientos anteriores (directos de la OP)</strong></p>';
-            foreach ($legacy as $entry) {
-                $status = $entry->status === 'posted' ? 'Registrado' : 'Revertido';
-                $html .= '<p class="mb-1 small">'.e($entry->entry_number).' — '.e($entry->kind).' — '.$status
-                    .' — '.e($entry->date?->format('d/m/Y') ?? '').' — '.e($entry->description).'</p>';
-            }
+        $posted = app(PaymentOrderAccounting::class)->postedEntry($paymentOrder);
+        if ($posted) {
+            $html .= '<p class="mb-0 small">Asiento registrado: '.e($posted->entry_number).'.</p>';
         } elseif (! $service->chartIsLoaded()) {
             $html .= '<p class="text-muted small mb-0">Sin asiento: el plan de cuentas todavía no está cargado.</p>';
-        } elseif ($paymentOrder->status !== 'Ejecutada') {
-            $html .= '<p class="text-muted small mb-0">Al pasar la OP a <strong>Ejecutada</strong> se crea o actualiza el egreso. Confírmelo (o déjelo confirmarse si hay ambas cuentas) para generar el asiento.</p>';
-        } elseif (! $paymentOrder->imputation_account_id || ! $paymentOrder->funds_account_id) {
-            $html .= '<p class="text-muted small mb-0">Falta la cuenta de imputación o la de fondos: el egreso queda pendiente hasta completarlas.</p>';
         }
 
         return $html;

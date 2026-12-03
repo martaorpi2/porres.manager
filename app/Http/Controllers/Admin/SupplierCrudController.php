@@ -121,7 +121,7 @@ class SupplierCrudController extends CrudController
         ]);
         CRUD::addColumn([
             'name' => 'accounting_account_id',
-            'label' => 'Cuenta contable',
+            'label' => 'Imputación contable',
             'type' => 'select',
             'entity' => 'accountingAccount',
             'attribute' => 'identifying_label',
@@ -279,7 +279,7 @@ class SupplierCrudController extends CrudController
 
         CRUD::addField([
             'name' => 'accounting_account_id',
-            'label' => 'Cuenta contable',
+            'label' => 'Imputación contable',
             'type' => 'select_from_array',
             'options' => $accountOptions,
             'allows_null' => true,

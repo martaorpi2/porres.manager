@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\DB;
 
 class SupplierInvoice extends Model
@@ -78,6 +79,20 @@ class SupplierInvoice extends Model
     public function fundMovements(): HasMany
     {
         return $this->hasMany(FundMovement::class)->orderByDesc('id');
+    }
+
+    public function accountingEntries(): MorphMany
+    {
+        return $this->morphMany(AccountingEntry::class, 'source');
+    }
+
+    public function postedAccountingEntry(): ?AccountingEntry
+    {
+        return $this->accountingEntries()
+            ->where('kind', AccountingEntry::KIND_SUPPLIER_INVOICE)
+            ->where('status', AccountingEntry::STATUS_POSTED)
+            ->latest('id')
+            ->first();
     }
 
     /**
