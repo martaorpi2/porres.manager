@@ -137,6 +137,8 @@ class SupplierAccountTest extends TestCase
         $page->assertSee('$250,00');
         $page->assertSee('$400,00');
         $page->assertSee('$600,00');
+        $page->assertSee('$100,00');
+        $page->assertSee('$0,00');
         $page->assertSee('$50,00');
         $page->assertDontSee('OP-OTRO-'.$suffix);
 

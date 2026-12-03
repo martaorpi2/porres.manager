@@ -42,7 +42,7 @@
         </div>
 
         @if($summaries === [])
-            <div class="alert alert-secondary">Este proveedor no tiene facturas ni órdenes de pago.</div>
+            <div class="alert alert-secondary" style="color: #000;">Este proveedor no tiene facturas ni órdenes de pago.</div>
         @else
             <div class="row">
                 @foreach($summaries as $currency => $row)
@@ -138,12 +138,15 @@
                             <th>Moneda</th>
                             <th class="text-end">Monto</th>
                             <th>Imputado a facturas</th>
+                            <th class="text-end">Saldo</th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse($payments as $payment)
                             @php
                                 $annulled = $payment->status === 'Anulada';
+                                $imputed = round((float) $payment->supplierInvoices->sum(fn ($linked) => (float) $linked->pivot->amount_applied), 2);
+                                $paymentBalance = $annulled ? null : round(max(0, (float) $payment->total_amount - $imputed), 2);
                                 $currency = strtoupper(trim((string) ($payment->currency_code ?: 'ARS'))) ?: 'ARS';
                                 $statusClass = match ($payment->status) {
                                     'Ejecutada' => 'bg-success',
@@ -182,10 +185,11 @@
                                         </ul>
                                     @endif
                                 </td>
+                                <td class="text-end">{{ $paymentBalance === null ? '—' : $money($paymentBalance) }}</td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="text-muted">No hay órdenes de pago de este proveedor.</td>
+                                <td colspan="9" class="text-muted">No hay órdenes de pago de este proveedor.</td>
                             </tr>
                         @endforelse
                     </tbody>
