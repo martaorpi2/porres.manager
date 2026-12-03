@@ -161,6 +161,27 @@ class PaymentOrder extends Model
     /**
      * Proveedor de la OP: el indicado en la cabecera o, si no, el de la orden de compra.
      */
+    /**
+     * Órdenes de este proveedor: la cabecera, o si no tiene, la de la orden de compra.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<PaymentOrder>  $query
+     */
+    public function scopeForSupplier($query, int $supplierId)
+    {
+        return $query->where(function ($outer) use ($supplierId) {
+            $outer->where('payment_orders.supplier_id', $supplierId)
+                ->orWhere(function ($q) use ($supplierId) {
+                    $q->whereNull('payment_orders.supplier_id')
+                        ->whereHas('purchase_order', fn ($po) => $po->where('supplier_id', $supplierId));
+                })
+                ->orWhere(function ($q) use ($supplierId) {
+                    $q->whereNull('payment_orders.supplier_id')
+                        ->whereHas('purchase_order', fn ($po) => $po->whereNull('supplier_id'))
+                        ->whereHas('purchase_order.details', fn ($detail) => $detail->where('supplier_id', $supplierId));
+                });
+        });
+    }
+
     public function resolvedSupplierId(): ?int
     {
         if ($this->supplier_id) {

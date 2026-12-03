@@ -17,6 +17,7 @@ Route::group([
     'middleware' => ['web', 'admin'],
     'namespace' => 'App\Http\Controllers\Admin',
 ], function () { // custom admin routes
+    Route::get('supplier/{id}/cuenta', 'SupplierCrudController@account')->whereNumber('id')->name('supplier.account');
     Route::crud('supplier', 'SupplierCrudController');
     Route::get('supplier/export/excel', 'SupplierCrudController@exportExcel')->name('supplier.export.excel');
     Route::get('supplier/export/pdf', 'SupplierCrudController@exportPdf')->name('supplier.export.pdf');

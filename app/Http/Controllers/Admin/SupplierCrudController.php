@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Requests\SupplierRequest;
+use App\Models\PaymentOrder;
 use App\Models\Supplier;
 use App\Models\SuppliersHeading;
+use App\Models\User;
 use Backpack\CRUD\app\Http\Controllers\CrudController;
 use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
@@ -92,6 +95,7 @@ class SupplierCrudController extends CrudController
         }
         
         CRUD::addButton('line', 'invoices', 'view', 'crud::buttons.supplier_invoices', 'end');
+        CRUD::addButton('line', 'account', 'view', 'crud::buttons.supplier_account', 'end');
 
         // Agregar botón personalizado de exportación
         CRUD::addButton('top', 'export_excel', 'view', 'crud::buttons.export_excel', 'end');
@@ -297,6 +301,84 @@ class SupplierCrudController extends CrudController
     protected function setupUpdateOperation()
     {
         $this->setupCreateOperation();
+    }
+
+    /**
+     * Facturas y pagos de un proveedor.
+     */
+    public function account(int $id)
+    {
+        $user = backpack_user();
+        if (! $user instanceof User || ! $user->canManageSupplierInvoices()) {
+            abort(403, 'Solo la administradora del instituto, el sector de compras o el administrador del sistema pueden ver la cuenta del proveedor.');
+        }
+
+        $query = Supplier::query()->with('heading');
+        if ($user->hasResponsableAreaOrInstituteAuthorityRole()) {
+            $query->visibleForBackpackUser($user);
+        }
+
+        $supplier = $query->findOrFail($id);
+
+        $invoices = $supplier->invoices()
+            ->with('purchaseOrder')
+            ->orderByDesc('invoice_date')
+            ->orderByDesc('id')
+            ->get();
+
+        $allocatedByInvoice = collect();
+        if ($invoices->isNotEmpty()) {
+            $allocatedByInvoice = DB::table('payment_order_invoice as poi')
+                ->join('payment_orders as po', 'po.id', '=', 'poi.payment_order_id')
+                ->whereIn('poi.supplier_invoice_id', $invoices->modelKeys())
+                ->where('po.status', '!=', 'Anulada')
+                ->groupBy('poi.supplier_invoice_id')
+                ->selectRaw('poi.supplier_invoice_id as invoice_id, SUM(poi.amount_applied) as allocated')
+                ->pluck('allocated', 'invoice_id');
+        }
+
+        $payments = PaymentOrder::query()
+            ->forSupplier($supplier->id)
+            ->with(['supplierInvoices' => fn ($q) => $q->orderBy('invoice_number')])
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->get();
+
+        $summaries = [];
+
+        foreach ($invoices as $invoice) {
+            $currency = strtoupper(trim((string) ($invoice->currency_code ?: 'ARS'))) ?: 'ARS';
+            if (! isset($summaries[$currency])) {
+                $summaries[$currency] = ['invoiced' => 0.0, 'paid' => 0.0];
+            }
+            $summaries[$currency]['invoiced'] += (float) $invoice->total_amount;
+        }
+
+        foreach ($payments as $payment) {
+            if ($payment->status === 'Anulada') {
+                continue;
+            }
+            $currency = strtoupper(trim((string) ($payment->currency_code ?: 'ARS'))) ?: 'ARS';
+            if (! isset($summaries[$currency])) {
+                $summaries[$currency] = ['invoiced' => 0.0, 'paid' => 0.0];
+            }
+            $summaries[$currency]['paid'] += (float) $payment->total_amount;
+        }
+
+        foreach ($summaries as $currency => $row) {
+            $summaries[$currency]['invoiced'] = round($row['invoiced'], 2);
+            $summaries[$currency]['paid'] = round($row['paid'], 2);
+            $summaries[$currency]['balance'] = round($row['invoiced'] - $row['paid'], 2);
+        }
+        ksort($summaries);
+
+        return view('admin.supplier.account', [
+            'supplier' => $supplier,
+            'invoices' => $invoices,
+            'allocatedByInvoice' => $allocatedByInvoice,
+            'payments' => $payments,
+            'summaries' => $summaries,
+        ]);
     }
 
     /**
