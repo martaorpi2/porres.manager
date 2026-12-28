@@ -47,12 +47,16 @@
         'request_number',
         'request_date',
         'status',
+        'purchase_type',
+        'purchase_modality',
         'total_amount',
         'requestingUser.name',
     ];
 
     $hiddenInAdminDecisionLayout = array_merge($hiddenWhenSummaryPresent, [
         'priority',
+        'purchase_type',
+        'purchase_modality',
         'justification',
         'observations',
         'responsibilityArea.name',
@@ -116,6 +120,8 @@
         'request_number',
         'request_date',
         'status',
+        'purchase_type',
+        'purchase_modality',
         'priority',
         'justification',
         'observations',

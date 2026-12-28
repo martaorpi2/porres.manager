@@ -48,6 +48,7 @@ class PurchaseRequest extends Model
         'direct_purchase_authorization_rejected',
         'direct_purchase_authorization_rejection_reason',
         'purchase_type',
+        'purchase_modality',
         'auto_reminder_context_key',
         'auto_reminder_context_started_at',
         'auto_reminder_last_sent_at',
@@ -696,6 +697,121 @@ class PurchaseRequest extends Model
     public static function quotationCoverageThresholdAmount(): float
     {
         return 60000.0;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function typeLabels(): array
+    {
+        return [
+            'normal' => 'Normal',
+            'rapida' => 'Rápida',
+            'directa' => 'Directa',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function modalityLabels(): array
+    {
+        return [
+            'normal' => 'Normal',
+            'internet' => 'Por internet',
+        ];
+    }
+
+    /**
+     * Tipos que se pueden elegir al crear o editar la solicitud.
+     * Directa queda reservada al flujo de autorización.
+     *
+     * @return array<string, string>
+     */
+    public static function selectableTypeOptions(?string $current = null): array
+    {
+        if ($current === 'directa') {
+            return ['directa' => 'Directa'];
+        }
+
+        return [
+            'normal' => 'Normal',
+            'rapida' => 'Rápida',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function selectableModalityOptions(): array
+    {
+        return [
+            'normal' => 'Normal',
+            'internet' => 'Por internet (Mercado Libre, etc.)',
+        ];
+    }
+
+    public function resolvedPurchaseType(): string
+    {
+        $type = $this->purchase_type ?: 'normal';
+        if ($type === 'internet') {
+            $type = 'normal';
+        }
+
+        return array_key_exists($type, self::typeLabels()) ? $type : 'normal';
+    }
+
+    public function resolvedPurchaseModality(): string
+    {
+        if (($this->purchase_modality ?? null) === 'internet' || $this->purchase_type === 'internet') {
+            return 'internet';
+        }
+
+        return 'normal';
+    }
+
+    public function typeBadgeHtml(): string
+    {
+        $type = $this->resolvedPurchaseType();
+        $label = self::typeLabels()[$type];
+        $class = match ($type) {
+            'rapida' => 'bg-success',
+            'directa' => 'bg-info',
+            default => 'bg-secondary',
+        };
+
+        return '<span class="badge '.$class.'">'.e($label).'</span>';
+    }
+
+    public function modalityBadgeHtml(): string
+    {
+        $modality = $this->resolvedPurchaseModality();
+        $label = self::modalityLabels()[$modality];
+        $class = $modality === 'internet' ? 'bg-primary' : 'bg-secondary';
+
+        return '<span class="badge '.$class.'">'.e($label).'</span>';
+    }
+
+    /**
+     * Tipo que queda al generar la orden de compra.
+     */
+    public function typeAfterPurchaseOrder(?float $amount = null): string
+    {
+        $current = $this->resolvedPurchaseType();
+        if (in_array($current, ['directa', 'rapida'], true)) {
+            return $current;
+        }
+
+        if ($this->is_direct_purchase && $this->direct_purchase_authorized_by) {
+            return 'directa';
+        }
+
+        $total = $amount ?? (float) $this->total_amount;
+        if ($total > 0 && $total <= self::quotationCoverageThresholdAmount()) {
+            return 'rapida';
+        }
+
+        return 'normal';
     }
 
     /**

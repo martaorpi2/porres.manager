@@ -95,15 +95,16 @@ class PurchaseRequestCrudController extends CrudController
             'label' => 'Tipo de Compra',
             'type' => 'closure',
             'function' => function ($entry) {
-                $type = $entry->purchase_type ?? 'normal';
-                $badges = [
-                    'normal' => '<span class="badge bg-secondary">Normal</span>',
-                    'rapida' => '<span class="badge bg-success">Rápida</span>',
-                    'directa' => '<span class="badge bg-info">Directa</span>',
-                    'internet' => '<span class="badge bg-primary">Por internet</span>',
-                ];
-
-                return $badges[$type] ?? $badges['normal'];
+                return $entry->typeBadgeHtml();
+            },
+            'escaped' => false,
+        ]);
+        CRUD::addColumn([
+            'name' => 'purchase_modality',
+            'label' => 'Modalidad',
+            'type' => 'closure',
+            'function' => function ($entry) {
+                return $entry->modalityBadgeHtml();
             },
             'escaped' => false,
         ]);
@@ -211,9 +212,9 @@ class PurchaseRequestCrudController extends CrudController
             });
         }
 
-        // Desde dashboard: filtrar por tipo de compra (normal / directa / rápida / internet)
+        // Desde dashboard: filtrar por tipo de compra (normal / directa / rápida)
         $compraTipo = request()->query('compra_tipo');
-        if ($compraTipo && ! $isPersistentRestore && in_array($compraTipo, ['normal', 'directa', 'rapida', 'internet'], true)) {
+        if ($compraTipo && ! $isPersistentRestore && in_array($compraTipo, ['normal', 'directa', 'rapida'], true)) {
             if ($compraTipo === 'normal') {
                 CRUD::addClause(function ($query) {
                     $query->where(function ($q) {
@@ -222,6 +223,19 @@ class PurchaseRequestCrudController extends CrudController
                 });
             } else {
                 CRUD::addClause('where', 'purchase_type', $compraTipo);
+            }
+        }
+
+        $compraModalidad = request()->query('compra_modalidad');
+        if ($compraModalidad && ! $isPersistentRestore && in_array($compraModalidad, ['normal', 'internet'], true)) {
+            if ($compraModalidad === 'normal') {
+                CRUD::addClause(function ($query) {
+                    $query->where(function ($q) {
+                        $q->where('purchase_modality', 'normal')->orWhereNull('purchase_modality');
+                    });
+                });
+            } else {
+                CRUD::addClause('where', 'purchase_modality', $compraModalidad);
             }
         }
     }
@@ -722,15 +736,27 @@ class PurchaseRequestCrudController extends CrudController
             ->default('Media')
             ->wrapper($col3);
 
+        $currentEntry = $this->crud->getCurrentEntry();
+        $currentType = ($currentEntry && is_object($currentEntry))
+            ? $currentEntry->resolvedPurchaseType()
+            : null;
+        $currentModality = ($currentEntry && is_object($currentEntry))
+            ? $currentEntry->resolvedPurchaseModality()
+            : 'normal';
         CRUD::addField([
             'name' => 'purchase_type',
             'label' => 'Tipo de compra',
             'type' => 'select_from_array',
-            'options' => [
-                'normal' => 'Normal',
-                'internet' => 'Por internet (Mercado Libre, etc.)',
-            ],
+            'options' => \App\Models\PurchaseRequest::selectableTypeOptions($currentType),
             'default' => 'normal',
+            'wrapper' => $col3,
+        ]);
+        CRUD::addField([
+            'name' => 'purchase_modality',
+            'label' => 'Modalidad',
+            'type' => 'select_from_array',
+            'options' => \App\Models\PurchaseRequest::selectableModalityOptions(),
+            'default' => $currentModality,
             'wrapper' => $col3,
         ]);
 
@@ -1549,6 +1575,7 @@ class PurchaseRequestCrudController extends CrudController
         if (! isset($dataToSave['priority'])) {
             $dataToSave['priority'] = 'Media';
         }
+        $dataToSave = $this->normalizePurchaseClassification($dataToSave);
         if (! isset($dataToSave['total_amount'])) {
             $dataToSave['total_amount'] = 0;
         }
@@ -1861,6 +1888,7 @@ class PurchaseRequestCrudController extends CrudController
         // Obtener datos para guardar
         $dataToSave = $this->crud->getStrippedSaveRequest($request);
         unset($dataToSave['created_by']);
+        $dataToSave = $this->normalizePurchaseClassification($dataToSave, $entry);
 
         $entry->loadMissing(['marketRates', 'details']);
         $areaCannotChangeProducts = $user->hasResponsableAreaOrInstituteAuthorityRole()
@@ -4443,8 +4471,12 @@ class PurchaseRequestCrudController extends CrudController
                 $supplierIndex++;
             }
 
-            $newType = ($purchaseRequest->purchase_type === 'internet') ? 'internet' : 'normal';
-            $purchaseRequest->update(['status' => 'Completada', 'purchase_type' => $newType]);
+            $purchaseRequest->update([
+                'status' => 'Completada',
+                'purchase_type' => $purchaseRequest->typeAfterPurchaseOrder(
+                    $this->recalculatePurchaseOrderGenerationTotal($purchaseRequest)
+                ),
+            ]);
         });
 
         $numbers = collect($createdOrders)->pluck('number')->implode(', ');
@@ -4521,11 +4553,11 @@ class PurchaseRequestCrudController extends CrudController
             return redirect()->back();
         }
 
-        // Update purchase request status and type (preservar 'internet' si aplica)
-        $newType = ($purchaseRequest->purchase_type === 'internet') ? 'internet' : 'normal';
         $purchaseRequest->update([
             'status' => 'Completada',
-            'purchase_type' => $newType,
+            'purchase_type' => $purchaseRequest->typeAfterPurchaseOrder(
+                $this->recalculatePurchaseOrderGenerationTotal($purchaseRequest)
+            ),
         ]);
         \Alert::success('Orden de compra generada exitosamente: '.$purchaseOrder->number)->flash();
 
@@ -4605,22 +4637,10 @@ class PurchaseRequestCrudController extends CrudController
             ]);
         }
 
-        // Determinar el tipo de compra (preservar 'internet' si ya estaba marcada)
-        $purchaseType = ($purchaseRequest->purchase_type === 'internet') ? 'internet' : 'normal';
         $totalAmount = $this->recalculatePurchaseOrderGenerationTotal($purchaseRequest);
-        $threshold = 60000;
-        if ($purchaseType !== 'internet') {
-            if ($purchaseRequest->is_direct_purchase && $purchaseRequest->direct_purchase_authorized_by) {
-                $purchaseType = 'directa';
-            } elseif ($totalAmount <= $threshold) {
-                $purchaseType = 'rapida';
-            }
-        }
-
-        // Update purchase request status and type
         $purchaseRequest->update([
             'status' => 'Completada',
-            'purchase_type' => $purchaseType,
+            'purchase_type' => $purchaseRequest->typeAfterPurchaseOrder($totalAmount),
         ]);
         \Alert::success('Orden de compra generada exitosamente: '.$purchaseOrder->number)->flash();
 
@@ -4718,6 +4738,24 @@ class PurchaseRequestCrudController extends CrudController
         CRUD::column('request_number')->label('Número de Solicitud');
         CRUD::column('request_date')->label('Fecha');
         CRUD::column('status')->label('Estado');
+        CRUD::addColumn([
+            'name' => 'purchase_type',
+            'label' => 'Tipo de Compra',
+            'type' => 'closure',
+            'function' => function ($entry) {
+                return $entry->typeBadgeHtml();
+            },
+            'escaped' => false,
+        ]);
+        CRUD::addColumn([
+            'name' => 'purchase_modality',
+            'label' => 'Modalidad',
+            'type' => 'closure',
+            'function' => function ($entry) {
+                return $entry->modalityBadgeHtml();
+            },
+            'escaped' => false,
+        ]);
         CRUD::column('priority')->label('Prioridad');
         CRUD::column('justification')->label('Motivo')->type('custom_html')
             ->value(function ($entry) {
@@ -6410,6 +6448,8 @@ class PurchaseRequestCrudController extends CrudController
                     : '—';
                 $estado = e((string) ($entry->status ?? ''));
                 $prioridad = e((string) ($entry->priority ?? '—'));
+                $tipoCompra = $entry->typeBadgeHtml();
+                $modalidadCompra = $entry->modalityBadgeHtml();
                 $area = e((string) ($entry->responsibilityArea->name ?? '—'));
                 $solicitante = e(
                     $entry->createdBy?->name
@@ -6456,6 +6496,8 @@ class PurchaseRequestCrudController extends CrudController
                         .'<div class="col-6 col-md-3"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Fecha</div><strong>'.$fecha.'</strong></div></div>'
                         .'<div class="col-6 col-md-3"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Estado</div><span class="badge bg-secondary">'.$estado.'</span></div></div>'
                         .'<div class="col-6 col-md-3"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Prioridad</div><strong>'.$prioridad.'</strong></div></div>'
+                        .'<div class="col-6 col-md-3"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Tipo de compra</div>'.$tipoCompra.'</div></div>'
+                        .'<div class="col-6 col-md-3"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Modalidad</div>'.$modalidadCompra.'</div></div>'
                         .'<div class="col-12 col-md-6"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Área</div><strong>'.$area.'</strong></div></div>'
                         .'<div class="col-12 col-md-6"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Solicitante</div><strong>'.$solicitante.'</strong></div></div>'
                         .'<div class="col-12"><div class="pr-decision-kpi"><div class="pr-decision-kpi-label">Motivo</div><div class="small text-break" style="white-space: pre-wrap;">'.$motivoHtml.'</div></div></div>'
@@ -6486,7 +6528,7 @@ class PurchaseRequestCrudController extends CrudController
                     .'<span><strong class="text-primary">'.$num.'</strong>'
                     .'<span class="text-muted ms-2"><i class="la la-calendar"></i> '.$fecha.'</span>'
                     .'<span class="text-muted ms-2"><i class="la la-user"></i> <span class="small">Solicitante:</span> '.$solicitante.'</span></span>'
-                    .'<span class="badge bg-secondary fs-6">'.$estado.'</span>'
+                    .'<span>'.$tipoCompra.' '.$modalidadCompra.' <span class="badge bg-secondary fs-6">'.$estado.'</span></span>'
                     .'</div>';
 
                 $html .= $montosHtml
@@ -6521,6 +6563,8 @@ class PurchaseRequestCrudController extends CrudController
             'request_number',
             'request_date',
             'status',
+            'purchase_type',
+            'purchase_modality',
             'priority',
             'justification',
             'observations',
@@ -6535,6 +6579,32 @@ class PurchaseRequestCrudController extends CrudController
             'approval_actions',
             'direct_purchase_superior_actions',
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $dataToSave
+     * @return array<string, mixed>
+     */
+    private function normalizePurchaseClassification(array $dataToSave, ?\App\Models\PurchaseRequest $entry = null): array
+    {
+        if (($dataToSave['purchase_type'] ?? null) === 'internet') {
+            $dataToSave['purchase_modality'] = 'internet';
+            $dataToSave['purchase_type'] = 'normal';
+        }
+
+        $modality = $dataToSave['purchase_modality'] ?? ($entry?->resolvedPurchaseModality() ?? 'normal');
+        $dataToSave['purchase_modality'] = $modality === 'internet' ? 'internet' : 'normal';
+
+        if ($entry && ($entry->resolvedPurchaseType() === 'directa' || ($entry->is_direct_purchase && $entry->direct_purchase_authorized_by))) {
+            $dataToSave['purchase_type'] = 'directa';
+
+            return $dataToSave;
+        }
+
+        $type = $dataToSave['purchase_type'] ?? ($entry?->resolvedPurchaseType() ?? 'normal');
+        $dataToSave['purchase_type'] = $type === 'rapida' ? 'rapida' : 'normal';
+
+        return $dataToSave;
     }
 
     /**

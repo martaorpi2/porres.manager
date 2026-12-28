@@ -114,19 +114,6 @@ class SupplierInvoiceCrudController extends CrudController
                 return '$' . number_format($entry->openBalance(), 2);
             },
         ]);
-        CRUD::addColumn([
-            'name' => 'days_since_invoice',
-            'label' => 'Días',
-            'type' => 'closure',
-            'function' => function (SupplierInvoice $entry) {
-                $days = $entry->daysSinceInvoice();
-                $overdue = $days >= SupplierInvoice::UNPAID_ALERT_AFTER_DAYS && $entry->openBalance() >= 0.01;
-                $class = $overdue ? 'bg-danger' : 'bg-secondary';
-
-                return '<span class="badge '.$class.'">'.$days.'</span>';
-            },
-            'escaped' => false,
-        ]);
     }
 
     protected function setupCreateOperation(): void

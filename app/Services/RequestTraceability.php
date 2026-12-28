@@ -174,6 +174,10 @@ class RequestTraceability
         foreach ($purchaseRequests as $purchaseRequest) {
             $meta = array_filter([
                 $purchaseRequest->status,
+                \App\Models\PurchaseRequest::typeLabels()[$purchaseRequest->resolvedPurchaseType()] ?? null,
+                $purchaseRequest->resolvedPurchaseModality() === 'internet'
+                    ? \App\Models\PurchaseRequest::modalityLabels()['internet']
+                    : null,
                 $purchaseRequest->request_date ? $purchaseRequest->request_date->format('d/m/Y') : ($purchaseRequest->created_at ? $purchaseRequest->created_at->format('d/m/Y') : null),
             ]);
             if ($purchaseRequest->selectedMarketRate && $purchaseRequest->selectedMarketRate->supplier) {
