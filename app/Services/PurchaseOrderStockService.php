@@ -105,18 +105,7 @@ class PurchaseOrderStockService
 
     private function locationFor(PurchaseOrder $order): ?Location
     {
-        $areaName = $order->purchaseRequest?->responsibilityArea?->name;
-        $map = [
-            'Informática' => 'Informática',
-            'Mantenimiento' => 'Mantenimiento',
-            'Salud' => 'Insumos de Salud',
-            'Insumos de Salud' => 'Insumos de Salud',
-            'Insumos Generales' => 'Insumos Generales',
-        ];
-        $locationName = $areaName ? ($map[$areaName] ?? $areaName) : 'Insumos Generales';
-
-        return Location::query()->where('name', $locationName)->first()
-            ?? Location::query()->where('name', 'Insumos Generales')->first();
+        return Location::locationForArea($order->purchaseRequest?->responsibilityArea?->name);
     }
 
     private function productFromInput(Input $input): ?Product

@@ -930,7 +930,6 @@ a:hover {
                       <option value="Insumos Generales" {{ request('area') == 'Insumos Generales' ? 'selected' : '' }}>Insumos Generales</option>
                       <option value="Mantenimiento" {{ request('area') == 'Mantenimiento' ? 'selected' : '' }}>Mantenimiento</option>
                       <option value="Insumos de Salud" {{ request('area') == 'Insumos de Salud' ? 'selected' : '' }}>Insumos de Salud</option>
-                      <option value="Informática" {{ request('area') == 'Informática' ? 'selected' : '' }}>Informática</option>
                     </select>
                   </div>
                   <div class="col-md-3">
@@ -1083,7 +1082,6 @@ a:hover {
                       <option value="Insumos Generales" {{ request('area') == 'Insumos Generales' ? 'selected' : '' }}>Insumos Generales</option>
                       <option value="Mantenimiento" {{ request('area') == 'Mantenimiento' ? 'selected' : '' }}>Mantenimiento</option>
                       <option value="Insumos de Salud" {{ request('area') == 'Insumos de Salud' ? 'selected' : '' }}>Insumos de Salud</option>
-                      <option value="Informática" {{ request('area') == 'Informática' ? 'selected' : '' }}>Informática</option>
                     </select>
                   </div>
                 </div>
@@ -1208,7 +1206,7 @@ a:hover {
                     <label for="deposito" class="form-label">Depósito:</label>
                     <select name="deposito" id="deposito" class="form-control select2" onchange="this.form.submit()">
                       <option value="">Todos los depósitos</option>
-                      @foreach(\App\Models\Location::whereIn('name', ['Insumos Generales', 'Mantenimiento', 'Insumos de Salud', 'Informática'])->get() as $deposito)
+                      @foreach(\App\Models\Location::warehouses() as $deposito)
                         <option value="{{ $deposito->id }}" {{ request('deposito') == $deposito->id ? 'selected' : '' }}>
                           {{ $deposito->name }}
                         </option>
@@ -1241,7 +1239,7 @@ a:hover {
                     <label for="ubicacion" class="form-label">Ubicación:</label>
                     <select name="ubicacion" id="ubicacion" class="form-control select2" onchange="this.form.submit()">
                       <option value="">Todas las ubicaciones</option>
-                      @foreach(\App\Models\Location::all() as $ubicacion)
+                      @foreach(\App\Models\Location::warehouses() as $ubicacion)
                         <option value="{{ $ubicacion->id }}" {{ request('ubicacion') == $ubicacion->id ? 'selected' : '' }}>
                           {{ $ubicacion->name }}
                         </option>

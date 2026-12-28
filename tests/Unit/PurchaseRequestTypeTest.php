@@ -39,5 +39,10 @@ class PurchaseRequestTypeTest extends TestCase
         ]);
         $this->assertSame('directa', $direct->typeAfterPurchaseOrder(5000));
         $this->assertSame('internet', $direct->resolvedPurchaseModality());
+
+        $this->assertTrue($quickInternet->isQuickPurchase());
+        $this->assertTrue($quickInternet->skipsQuotationRequirement());
+        $this->assertTrue($quickInternet->meetsMandatoryQuotationCoveragePerProduct());
+        $this->assertFalse($smallNormal->skipsQuotationRequirement());
     }
 }

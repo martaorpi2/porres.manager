@@ -114,7 +114,13 @@ class AccountingAccountCrudController extends CrudController
             'is_active' => 'activa',
         ]);
 
-        if ($validator->fails()) {
+        $validator->fails();
+        $pettyCashError = AccountingAccount::pettyCashNameError($request->input('name'), $id);
+        if ($pettyCashError) {
+            $validator->errors()->add('name', $pettyCashError);
+        }
+
+        if ($validator->errors()->isNotEmpty()) {
             return redirect()
                 ->back()
                 ->withInput()

@@ -27,7 +27,12 @@ class PurchaseRequestRequest extends FormRequest
         return [
             'request_number' => 'required|string|max:255|unique:purchase_requests,request_number,' . $this->route('id'),
             'request_date' => 'required|date',
-            'responsibility_area_id' => 'required|exists:responsibility_areas,id',
+            'responsibility_area_id' => ['required', 'exists:responsibility_areas,id', function ($attribute, $value, $fail) {
+                $area = \App\Models\ResponsibilityArea::find($value);
+                if (! $area || ! in_array($area->name, \App\Models\ResponsibilityArea::canonicalNames(), true)) {
+                    $fail('El área de responsabilidad seleccionada no es válida.');
+                }
+            }],
             'requesting_user_id' => 'required|exists:users,id',
             'priority' => 'required|in:Baja,Media,Alta,Urgente',
             'purchase_type' => 'nullable|in:normal,rapida,directa',
@@ -37,6 +42,7 @@ class PurchaseRequestRequest extends FormRequest
             'observations' => 'nullable|string',
             'total_amount' => 'nullable|numeric|min:0',
             'converted_from_general_request_id' => 'nullable|exists:general_requests,id',
+            'general_conversion_scope' => 'nullable|in:parcial,total',
             'selected_products' => 'nullable|string',
         ];
     }
@@ -61,6 +67,7 @@ class PurchaseRequestRequest extends FormRequest
             'observations' => 'observaciones',
             'total_amount' => 'monto total',
             'converted_from_general_request_id' => 'solicitud general origen',
+            'general_conversion_scope' => 'alcance de la conversión',
         ];
     }
 

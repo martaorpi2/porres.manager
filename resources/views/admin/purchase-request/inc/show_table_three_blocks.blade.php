@@ -71,7 +71,7 @@
         if (
             in_array((string) $prShowEntry->status, ['Pendiente', 'En Proceso'], true)
             && ! $prShowEntry->is_direct_purchase
-            && $prShowEntry->hasQuotationSelectionResolved()
+            && ($prShowEntry->isQuickPurchase() || $prShowEntry->hasQuotationSelectionResolved())
             && $prShowEntry->canBeApprovedBy($prShowUser)
         ) {
             $skipDetailsForApprovalForm = true;

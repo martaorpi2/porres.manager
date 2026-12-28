@@ -3,7 +3,7 @@
     $canDelete = false;
     
     // Creador o solicitante nominado; solo estado "creada" y no convertida
-    if ($entry->status === 'creada' && ! $entry->is_converted && $entry->isCreatedByOrNominatedRequester($user->id)) {
+    if ($entry->status === 'creada' && ! $entry->hasPurchaseConversion() && $entry->isCreatedByOrNominatedRequester($user->id)) {
         $canDelete = true;
     }
 @endphp

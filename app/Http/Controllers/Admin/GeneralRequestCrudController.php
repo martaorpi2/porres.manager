@@ -39,9 +39,8 @@ class GeneralRequestCrudController extends CrudController
         
         // Áreas que requieren análisis previo
         $areasRequiringAnalysis = [
-            'Informática',
             'Insumos de Salud',
-            'Salud'
+            'Salud',
         ];
         
         return in_array($area->name, $areasRequiringAnalysis);
@@ -79,7 +78,7 @@ class GeneralRequestCrudController extends CrudController
                     
                     // Filtrar solo por áreas que requieren análisis
                     CRUD::addClause('whereHas', 'area', function($query) {
-                        $query->whereIn('name', ['Informática', 'Insumos de Salud', 'Salud']);
+                        $query->whereIn('name', ['Insumos de Salud', 'Salud']);
                     });
                 }
                 // Para role_responsable_area, mostrar solicitudes de su área Y las que él crea
@@ -120,6 +119,7 @@ class GeneralRequestCrudController extends CrudController
 
         CRUD::column('number')->label('Número');
         CRUD::column('title')->label('Título');
+        CRUD::column('description')->label('Detalle')->type('text')->limit(80);
         CRUD::column('solicitante_display')->label('Solicitante')->type('custom_html')
             ->value(function ($entry) {
                 $entry->loadMissing(['createdBy', 'requestingUser']);
@@ -139,17 +139,13 @@ class GeneralRequestCrudController extends CrudController
         // Columna para mostrar si está convertida
         CRUD::column('conversion_status')->label('Conversión')->type('custom_html')
             ->value(function($entry) {
-                if ($entry->is_converted) {
-                    return '<span class="badge bg-success"><i class="la la-check-circle"></i> Convertida</span>';
+                if ($entry->isFullyConverted()) {
+                    return '<span class="badge bg-success"><i class="la la-check-circle"></i> Convertida total</span>';
+                }
+                if ($entry->isPartiallyConverted() || $entry->purchaseRequests()->exists()) {
+                    return '<span class="badge bg-warning text-dark"><i class="la la-adjust"></i> Convertida parcial</span>';
                 }
                 return '<span class="badge bg-secondary"><i class="la la-times-circle"></i> No convertida</span>';
-            });
-        
-        // Agregar columna personalizada para mostrar cantidad de productos
-        CRUD::column('details_count')->label('Productos')->type('custom_html')
-            ->value(function($entry) {
-                $count = $entry->details->count();
-                return '<span class="badge" style="background-color: #adb5bd; color: #871f1f;">' . $count . ' productos</span>';
             });
             
         CRUD::column('created_at')->label('Fecha de Creación');
@@ -240,12 +236,21 @@ class GeneralRequestCrudController extends CrudController
 
         CRUD::field('title')->label('Título')->validationRules('required|string|max:255');
         
-        CRUD::field('description')->label('Descripción')->type('textarea')->validationRules('required');
+        CRUD::field('description')
+            ->label('Detalle de lo solicitado')
+            ->type('textarea')
+            ->attributes([
+                'rows' => 10,
+                'placeholder' => 'Indicá qué necesitás, cantidades aproximadas, para qué se usa y cualquier dato útil (marca, medida, urgencia).',
+            ])
+            ->hint('Describí el pedido con el mayor detalle posible. Los productos se cargan después, en la entrega o en la solicitud de compra.')
+            ->validationRules('required|string');
         
         CRUD::field('area_id')->label('Área')
             ->type('select')
             ->model('App\Models\ResponsibilityArea')
             ->attribute('name')
+            ->options(fn ($query) => $query->whereIn('name', \App\Models\ResponsibilityArea::canonicalNames())->where('is_active', true)->orderBy('name')->get())
             ->validationRules('nullable|exists:responsibility_areas,id');
 
         if ($user && $user->hasRole('role_responsable_compras', 'backpack')) {
@@ -275,17 +280,6 @@ class GeneralRequestCrudController extends CrudController
         CRUD::field('status')->label('Estado')
             ->type('hidden')
             ->default('creada');
-            
-        // Campo hidden para almacenar los productos seleccionados
-        CRUD::addField([
-            'name' => 'selected_products',
-            'type' => 'hidden',
-            'value' => '[]',
-        ]);
-        
-        // Campo para seleccionar productos
-        CRUD::field('products_selection')->label('Productos Solicitados')->type('custom_html')
-            ->value($this->getProductsSelectionHtml());
     }
 
     protected function setupUpdateOperation()
@@ -302,7 +296,7 @@ class GeneralRequestCrudController extends CrudController
         }
         
         // No se puede editar si ya fue convertida a compra
-        if ($entry->is_converted) {
+        if ($entry->hasPurchaseConversion()) {
             abort(403, 'No se puede editar una solicitud que ya fue convertida a solicitud de compra.');
         }
         
@@ -363,31 +357,6 @@ class GeneralRequestCrudController extends CrudController
                 'default' => $entry->requesting_user_id ?? $entry->created_by,
             ]);
         }
-
-        // Cargar productos existentes para edición
-        if ($entry) {
-            // Cargar la relación con productos
-            $entry->load('details.product');
-            
-            if ($entry->details) {
-                $existingProducts = $entry->details->map(function($detail) {
-                    return [
-                        'product_id' => $detail->product_id,
-                        'product_name' => $detail->product->name,
-                        'unit' => $detail->product->unit_measurement,
-                        'description' => $detail->product->description,
-                        'quantity' => $detail->requested_quantity,
-                        'price' => $detail->estimated_unit_price,
-                        'specifications' => $detail->specifications
-                    ];
-                })->toArray();
-                
-                // Modificar el campo de productos para incluir los existentes
-                CRUD::modifyField('products_selection', [
-                    'value' => $this->getProductsSelectionHtml($existingProducts)
-                ]);
-            }
-        }
     }
 
     protected function setupDeleteOperation()
@@ -407,7 +376,7 @@ class GeneralRequestCrudController extends CrudController
             }
             
             // No se puede eliminar si ya fue convertida a solicitud de compra
-            if ($entry->is_converted) {
+            if ($entry->hasPurchaseConversion()) {
                 abort(403, 'No se puede eliminar una solicitud que ya fue convertida a solicitud de compra.');
             }
         }
@@ -433,7 +402,7 @@ class GeneralRequestCrudController extends CrudController
         }
         
         // No se puede eliminar si ya fue convertida a solicitud de compra
-        if ($entry->is_converted) {
+        if ($entry->hasPurchaseConversion()) {
             abort(403, 'No se puede eliminar una solicitud que ya fue convertida a solicitud de compra.');
         }
         
@@ -846,7 +815,7 @@ class GeneralRequestCrudController extends CrudController
         }
         
         // No se puede editar si ya fue convertida a compra
-        if ($entry->is_converted) {
+        if ($entry->hasPurchaseConversion()) {
             abort(403, 'No se puede editar una solicitud que ya fue convertida a solicitud de compra.');
         }
         
@@ -912,17 +881,10 @@ class GeneralRequestCrudController extends CrudController
             unset($dataToSave['requesting_user_id']);
         }
 
-        // Debug: Log todos los datos del request
-        \Log::info('Datos del request completo (UPDATE):', $request->all());
-        \Log::info('selected_products (UPDATE):', ['value' => $request->input('selected_products')]);
-
         try {
             // update item in the db
             $item = $this->crud->update($this->crud->getCurrentEntryId(), $dataToSave);
             $this->data['entry'] = $this->crud->entry = $item;
-
-            // Eliminar productos existentes y procesar los nuevos
-            $this->processSelectedProducts($item, $request, true);
 
             // show a success message
             \Alert::success(trans('backpack::crud.update_success'))->flash();
@@ -973,10 +935,6 @@ class GeneralRequestCrudController extends CrudController
             unset($dataToSave['requesting_user_id']);
         }
 
-        // Debug: Log todos los datos del request
-        \Log::info('Datos del request completo:', $request->all());
-        \Log::info('selected_products:', ['value' => $request->input('selected_products')]);
-
         try {
             // insert item in the db
             $item = $this->crud->create($dataToSave);
@@ -1006,9 +964,6 @@ class GeneralRequestCrudController extends CrudController
                     $item->update($patch);
                 }
             }
-
-            // Procesar productos seleccionados
-            $this->processSelectedProducts($item, $request);
 
             // show a success message
             \Alert::success(trans('backpack::crud.insert_success'))->flash();
@@ -1158,200 +1113,72 @@ class GeneralRequestCrudController extends CrudController
             });
         CRUD::column('area.name')->label('Área');
         CRUD::column('title')->label('Título');
-        CRUD::column('Description')->label('Descripción');
+        CRUD::column('description')->label('Detalle de lo solicitado')->type('custom_html')
+            ->value(function ($entry) {
+                return '<div style="white-space: pre-wrap;">'.nl2br(e($entry->description ?? '')).'</div>';
+            });
         CRUD::column('priority')->label('Prioridad');
         CRUD::column('status')->label('Estado de Solicitud');
         
         // Columna para mostrar si está convertida
         CRUD::column('conversion_status_show')->label('Convertida a Compra')->type('custom_html')
             ->value(function($entry) {
-                if ($entry->is_converted) {
-                    return '<span class="badge bg-success"><i class="la la-check-circle"></i> Sí, convertida</span>';
+                if ($entry->isFullyConverted()) {
+                    return '<span class="badge bg-success"><i class="la la-check-circle"></i> Convertida total</span>';
+                }
+                if ($entry->isPartiallyConverted() || $entry->purchaseRequests->isNotEmpty()) {
+                    return '<span class="badge bg-warning text-dark"><i class="la la-adjust"></i> Convertida parcial</span>';
                 }
                 return '<span class="badge bg-secondary"><i class="la la-times-circle"></i> No convertida</span>';
             });
         
-        // Mostrar productos solicitados
-        CRUD::column('products_table')->label('Productos Solicitados')->type('custom_html')
+        // Mostrar productos entregados, si ya hubo entregas
+        CRUD::column('products_table')->label('Entregas')->type('custom_html')
             ->value(function($entry) {
-                // Asegurar que se carguen las relaciones necesarias
-                $entry->load(['details.product.stockLevels']);
-                $details = $entry->details;
-                
-                if ($details->isEmpty()) {
-                    return '<div class="alert alert-info">
-                        <i class="la la-info-circle"></i> No hay productos solicitados en esta solicitud general.
+                $entry->load(['deliveries.details.product']);
+                $deliveredByProduct = [];
+                foreach ($entry->deliveries as $delivery) {
+                    foreach ($delivery->details as $deliveryDetail) {
+                        $productId = (int) $deliveryDetail->product_id;
+                        if (! isset($deliveredByProduct[$productId])) {
+                            $deliveredByProduct[$productId] = [
+                                'name' => $deliveryDetail->product->name ?? ('Producto #'.$productId),
+                                'quantity' => 0,
+                            ];
+                        }
+                        $deliveredByProduct[$productId]['quantity'] += (int) ($deliveryDetail->delivered_quantity ?? 0);
+                    }
+                }
+
+                if ($deliveredByProduct === []) {
+                    return '<div class="alert alert-info mb-0">
+                        <i class="la la-info-circle"></i> Todavía no hay productos entregados. En la entrega se pueden agregar los productos que correspondan a este pedido.
                     </div>';
                 }
-                
-                $html = '<div class="card">';
-                $html .= '<div class="card-header">';
-                $html .= '<h5 class="card-title mb-0">';
-                $html .= '<i class="la la-list"></i> Productos Solicitados (' . $details->count() . ' productos)';
-                $html .= '</h5>';
-                $html .= '</div>';
-                $html .= '<div class="card-body p-0">';
-                $html .= '<div class="table-responsive">';
-                $html .= '<table class="table table-striped table-bordered mb-0">';
-                $html .= '<thead style="background-color: #871f1f; color: white;">';
-                $html .= '<tr>';
-                $html .= '<th width="25%" style="background-color: #871f1f; color: white;">Producto</th>';
-                $html .= '<th width="12%" class="text-center" style="background-color: #871f1f; color: white;">Cantidad Solicitada</th>';
-                $html .= '<th width="12%" class="text-center" style="background-color: #871f1f; color: white;">Cantidad Entregada</th>';
-                $html .= '<th width="12%" class="text-center" style="background-color: #871f1f; color: white;">Estado Entrega</th>';
-                $html .= '<th width="12%" class="text-center" style="background-color: #871f1f; color: white;">Stock Disponible</th>';
-                $html .= '<th width="12%" class="text-center" style="background-color: #871f1f; color: white;">Disponibilidad</th>';
-                $html .= '<th width="15%" style="background-color: #871f1f; color: white;">Especificaciones</th>';
-                $html .= '</tr>';
-                $html .= '</thead>';
-                $html .= '<tbody>';
-                
-                foreach ($details as $detail) {
-                    // Asegurar que el producto esté cargado
-                    if (!$detail->product) {
-                        continue;
-                    }
-                    
-                    $productName = $detail->product->name ?? 'Producto no encontrado';
-                    $productDescription = $detail->product->description ?? '';
-                    
-                    // Calcular stock disponible solo de la ubicación del área de la solicitud
-                    $stockAvailable = 0;
-                    if ($detail->product_id) {
-                        try {
-                            // Obtener la ubicación correspondiente al área de la solicitud
-                            $location = null;
-                            if ($entry->area) {
-                                // Mapeo entre nombres de áreas y nombres de ubicaciones
-                                $areaLocationMap = [
-                                    'Informática' => 'Informática',
-                                    'Mantenimiento' => 'Mantenimiento',
-                                    'Salud' => 'Insumos de Salud',
-                                    'Insumos Generales' => 'Insumos Generales',
-                                ];
-                                
-                                $areaName = $entry->area->name;
-                                $locationName = $areaLocationMap[$areaName] ?? $areaName;
-                                $location = \App\Models\Location::where('name', $locationName)->first();
-                            }
-                            
-                            if ($location) {
-                                // Stock solo de la ubicación del área
-                                $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)
-                                    ->where('location_id', $location->id)
-                                    ->sum('quantity');
-                            } else {
-                                // Si no hay ubicación, sumar todas (comportamiento anterior)
-                                $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)->sum('quantity');
-                            }
-                        } catch (\Exception $e) {
-                            \Log::error('Error al calcular stock para producto ' . $detail->product_id . ': ' . $e->getMessage());
-                            $stockAvailable = 0;
-                        }
-                    }
-                    
-                    $requestedQuantity = $detail->requested_quantity ?? 0;
-                    $deliveredQuantity = $detail->delivered_quantity ?? 0;
-                    $pendingQuantity = max(0, $requestedQuantity - $deliveredQuantity);
-                    $hasEnoughStock = $stockAvailable >= $pendingQuantity;
-                    $stockDifference = $stockAvailable - $pendingQuantity;
-                    
-                    // Determinar estado de entrega
-                    $deliveryStatus = $detail->delivery_status ?? 'Pendiente';
-                    $isFullyDelivered = $detail->is_fully_delivered ?? false;
-                    $deliveryStatusColor = 'secondary';
-                    $deliveryStatusIcon = 'clock';
-                    if ($deliveryStatus == 'Completo') {
-                        $deliveryStatusColor = 'success';
-                        $deliveryStatusIcon = 'check-circle';
-                    } elseif ($deliveryStatus == 'Parcial') {
-                        $deliveryStatusColor = 'warning';
-                        $deliveryStatusIcon = 'exclamation-triangle';
-                    } else {
-                        $deliveryStatusColor = 'secondary';
-                        $deliveryStatusIcon = 'clock';
-                    }
-                    
-                    // Determinar color y mensaje de disponibilidad
-                    $availabilityBadge = '';
-                    $availabilityColor = '';
-                    if ($stockAvailable == 0) {
-                        $availabilityBadge = 'Sin stock';
-                        $availabilityColor = 'danger';
-                    } elseif ($hasEnoughStock) {
-                        $availabilityBadge = 'Stock suficiente';
-                        $availabilityColor = 'success';
-                    } else {
-                        $availabilityBadge = 'Stock insuficiente';
-                        $availabilityColor = 'warning';
-                    }
-                    
-                    $html .= '<tr>';
-                    $html .= '<td>';
-                    $html .= '<strong>' . e($productName) . '</strong>';
-                    if ($productDescription) {
-                        $html .= '<br><small class="text-muted">' . e($productDescription) . '</small>';
-                    }
-                    if ($detail->product && $detail->product->unit_measurement) {
-                        $html .= '<br><small class="text-info"><i class="la la-tag"></i> ' . e($detail->product->unit_measurement) . '</small>';
-                    }
-                    $html .= '</td>';
-                    $html .= '<td class="text-center">';
-                    $html .= '<span class="badge bg-primary fs-6">' . number_format($requestedQuantity) . '</span>';
-                    $html .= '</td>';
-                    $html .= '<td class="text-center">';
-                    $html .= '<span class="badge bg-' . ($deliveredQuantity > 0 ? ($isFullyDelivered ? 'success' : 'warning') : 'secondary') . ' fs-6" title="Cantidad entregada: ' . number_format($deliveredQuantity) . ' de ' . number_format($requestedQuantity) . '">';
-                    $html .= number_format($deliveredQuantity) . ' / ' . number_format($requestedQuantity);
-                    $html .= '</span>';
-                    if ($pendingQuantity > 0) {
-                        $html .= '<br><small class="text-warning">Faltan: ' . number_format($pendingQuantity) . '</small>';
-                    }
-                    $html .= '</td>';
-                    $html .= '<td class="text-center">';
-                    $html .= '<span class="badge bg-' . $deliveryStatusColor . '" title="Estado de entrega: ' . $deliveryStatus . '">';
-                    $html .= '<i class="la la-' . $deliveryStatusIcon . '"></i> ' . $deliveryStatus;
-                    $html .= '</span>';
-                    $html .= '</td>';
-                    $html .= '<td class="text-center">';
-                    $html .= '<span class="badge bg-' . ($stockAvailable > 0 ? 'info' : 'secondary') . ' fs-6" title="Stock total del producto">' . number_format($stockAvailable, 0, ',', '.') . '</span>';
-                    $html .= '</td>';
-                    $html .= '<td class="text-center">';
-                    $html .= '<span class="badge bg-' . $availabilityColor . '" title="Stock disponible: ' . number_format($stockAvailable) . ', Pendiente de entregar: ' . number_format($pendingQuantity) . ($stockDifference < 0 ? ', Faltante: ' . number_format(abs($stockDifference)) : '') . '">';
-                    $html .= '<i class="la la-' . ($hasEnoughStock ? 'check-circle' : ($stockAvailable == 0 ? 'times-circle' : 'exclamation-triangle')) . '"></i> ';
-                    $html .= $availabilityBadge;
-                    $html .= '</span>';
-                    if (!$hasEnoughStock && $stockAvailable > 0) {
-                        $html .= '<br><small class="text-warning">Faltan ' . number_format(abs($stockDifference)) . ' unidades</small>';
-                    }
-                    $html .= '</td>';
-                    $html .= '<td>';
-                    if ($detail->specifications) {
-                        $html .= '<small>' . e($detail->specifications) . '</small>';
-                    } else {
-                        $html .= '<small class="text-muted">Sin especificaciones</small>';
-                    }
-                    $html .= '</td>';
-                    $html .= '</tr>';
+
+                $html = '<div class="card"><div class="card-header"><h5 class="card-title mb-0"><i class="la la-people-carry"></i> Productos entregados</h5></div>';
+                $html .= '<div class="card-body p-0"><div class="table-responsive"><table class="table table-striped table-bordered mb-0">';
+                $html .= '<thead style="background-color: #871f1f; color: white;"><tr><th>Producto</th><th class="text-center">Cantidad entregada</th></tr></thead><tbody>';
+                foreach ($deliveredByProduct as $row) {
+                    $html .= '<tr><td><strong>'.e($row['name']).'</strong></td><td class="text-center">'.number_format($row['quantity']).'</td></tr>';
                 }
-                
-                $html .= '</tbody>';
-                $html .= '</table>';
-                $html .= '</div>';
-                $html .= '</div>';
-                $html .= '</div>';
-                
+                $html .= '</tbody></table></div></div></div>';
+
                 return $html;
             });
+
         
         // Mostrar información de conversión si existe
         CRUD::column('conversion_info')->label('Información de Conversión')->type('custom_html')
             ->value(function($entry) {
-                if ($entry->is_converted && $entry->purchaseRequests->isNotEmpty()) {
+                if ($entry->purchaseRequests->isNotEmpty()) {
+                    $scopeLabel = $entry->isFullyConverted() ? 'total' : 'parcial';
                     $html = '<div class="alert alert-success">';
-                    $html .= '<h5><i class="la la-check-circle"></i> Solicitud Convertida a Compra</h5>';
+                    $html .= '<h5><i class="la la-check-circle"></i> Solicitud convertida a compra ('.$scopeLabel.')</h5>';
                     foreach ($entry->purchaseRequests as $purchaseRequest) {
                         $showUrl = backpack_url('purchase-request/'.$purchaseRequest->id.'/show');
-                        $html .= '<p><strong>Solicitud de Compra:</strong> <a href="'.$showUrl.'">'.e($purchaseRequest->request_number).'</a></p>';
+                        $itemScope = $purchaseRequest->general_conversion_scope === 'parcial' ? 'parcial' : 'total';
+                        $html .= '<p><strong>Solicitud de Compra:</strong> <a href="'.$showUrl.'">'.e($purchaseRequest->request_number).'</a> <span class="badge bg-secondary">Conversión '.$itemScope.'</span></p>';
                         $html .= '<p><strong>Fecha de Conversión:</strong> ' . $purchaseRequest->created_at->format('d/m/Y H:i') . '</p>';
                         $html .= '<p><strong>Estado:</strong> ' . e($purchaseRequest->status) . '</p>';
                         $html .= '<p class="mb-0"><a href="'.$showUrl.'" class="btn btn-primary"><i class="la la-shopping-cart"></i> Ir a la solicitud de compra</a></p>';
@@ -1464,7 +1291,7 @@ class GeneralRequestCrudController extends CrudController
                                 <i class="la la-people-carry"></i> Registrar Entrega de Productos
                             </h5>
                             <p class="card-text">
-                                Registra la entrega de los productos de esta solicitud general al personal solicitante.
+                                Agregá los productos a entregar según el detalle de esta solicitud general.
                             </p>
                             <a href="' . backpack_url('delivery/create?general_request_id=' . $entry->id) . '" 
                                class="btn btn-success">

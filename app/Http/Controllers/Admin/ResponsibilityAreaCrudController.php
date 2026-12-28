@@ -13,9 +13,7 @@ use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 class ResponsibilityAreaCrudController extends CrudController
 {
     use \Backpack\CRUD\app\Http\Controllers\Operations\ListOperation;
-    use \Backpack\CRUD\app\Http\Controllers\Operations\CreateOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\UpdateOperation;
-    use \Backpack\CRUD\app\Http\Controllers\Operations\DeleteOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\ShowOperation;
 
     /**
@@ -28,6 +26,7 @@ class ResponsibilityAreaCrudController extends CrudController
         CRUD::setModel(\App\Models\ResponsibilityArea::class);
         CRUD::setRoute(config('backpack.base.route_prefix') . '/responsibility-area');
         CRUD::setEntityNameStrings('área de responsabilidad', 'áreas de responsabilidad');
+        CRUD::addClause('whereIn', 'name', \App\Models\ResponsibilityArea::canonicalNames());
     }
 
     /**
@@ -40,12 +39,13 @@ class ResponsibilityAreaCrudController extends CrudController
     {
         // Habilitar tabla responsiva
         CRUD::enableResponsiveTable();
+        CRUD::removeButton('create');
+        CRUD::removeButton('delete');
         
-        // Ocultar botones de editar y eliminar para role_admin_institucion
+        // Ocultar edición para role_admin_institucion
         $user = backpack_user();
         if ($user && $user->hasRole('role_admin_institucion', 'backpack')) {
             CRUD::removeButton('update');
-            CRUD::removeButton('delete');
         }
         
         CRUD::column('name')->label('Nombre');
@@ -63,13 +63,13 @@ class ResponsibilityAreaCrudController extends CrudController
      */
     protected function setupCreateOperation()
     {
-        CRUD::field('name')->label('Nombre')->validationRules('required|string|max:255');
+        CRUD::setValidation(\App\Http\Requests\ResponsibilityAreaRequest::class);
+        CRUD::field('name')->label('Nombre')->attributes(['readonly' => 'readonly']);
         CRUD::field('description')->label('Descripción')->type('textarea');
         CRUD::field('responsible_user_id')->label('Usuario Responsable')
             ->type('select')
             ->model('App\Models\User')
-            ->attribute('name')
-            ->validationRules('required|exists:users,id');
+            ->attribute('name');
         CRUD::field('is_active')->label('Activa')->type('boolean')->default(true);
     }
 

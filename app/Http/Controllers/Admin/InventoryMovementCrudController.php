@@ -135,7 +135,15 @@ class InventoryMovementCrudController extends CrudController
         CRUD::setValidation(InventoryMovementRequest::class);
         
         CRUD::field('product')->label('Producto');
-        CRUD::field('location')->label('Ubicación');
+        CRUD::addField([
+            'name' => 'location',
+            'label' => 'Depósito',
+            'type' => 'select',
+            'entity' => 'location',
+            'attribute' => 'name',
+            'model' => \App\Models\Location::class,
+            'options' => fn ($query) => $query->whereIn('name', \App\Models\Location::warehouseNames())->orderBy('name')->get(),
+        ]);
         CRUD::addField([
             'name' => 'quantity',
             'label' => 'Cantidad',

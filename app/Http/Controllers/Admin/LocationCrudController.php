@@ -14,9 +14,7 @@ use Backpack\CRUD\app\Library\CrudPanel\CrudPanelFacade as CRUD;
 class LocationCrudController extends CrudController
 {
     use \Backpack\CRUD\app\Http\Controllers\Operations\ListOperation;
-    use \Backpack\CRUD\app\Http\Controllers\Operations\CreateOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\UpdateOperation;
-    use \Backpack\CRUD\app\Http\Controllers\Operations\DeleteOperation;
     use \Backpack\CRUD\app\Http\Controllers\Operations\ShowOperation;
 
     /**
@@ -34,7 +32,8 @@ class LocationCrudController extends CrudController
         
         CRUD::setModel(\App\Models\Location::class);
         CRUD::setRoute(config('backpack.base.route_prefix') . '/location');
-        CRUD::setEntityNameStrings('ubicación', 'ubicaciones');
+        CRUD::setEntityNameStrings('depósito', 'depósitos');
+        CRUD::addClause('whereIn', 'name', \App\Models\Location::warehouseNames());
     }
 
     /**
@@ -46,16 +45,16 @@ class LocationCrudController extends CrudController
     protected function setupListOperation()
     {
         CRUD::removeButton('show');
+        CRUD::removeButton('create');
+        CRUD::removeButton('delete');
         
         // Habilitar tabla responsiva
         CRUD::enableResponsiveTable();
         
-        // Ocultar botones de crear, editar y eliminar para role_admin_institucion y role_representante_legal
+        // Ocultar edición para role_admin_institucion y role_representante_legal
         $user = backpack_user();
         if ($user && ($user->hasRole('role_admin_institucion', 'backpack') || $user->hasRole('role_representante_legal', 'backpack'))) {
-            CRUD::removeButton('create');
             CRUD::removeButton('update');
-            CRUD::removeButton('delete');
         }
 
         CRUD::column('name')->label('Nombre');
@@ -83,19 +82,9 @@ class LocationCrudController extends CrudController
      */
     protected function setupCreateOperation()
     {
-        // Bloquear creación para role_representante_legal
-        $user = backpack_user();
-        if ($user && $user->hasRole('role_representante_legal', 'backpack')) {
-            abort(403, 'No tienes permiso para crear ubicaciones.');
-        }
-        
         CRUD::setValidation(LocationRequest::class);
-        CRUD::field('name')->label('Nombre');
+        CRUD::field('name')->label('Nombre')->attributes(['readonly' => 'readonly']);
         CRUD::field('description')->label('Descripción');
-        /**
-         * Fields can be defined using the fluent syntax:
-         * - CRUD::field('price')->type('number');
-         */
     }
 
     /**

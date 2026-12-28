@@ -92,6 +92,9 @@ class PurchaseRequestDetail extends Model
         if ($pr && $pr->is_direct_purchase && $pr->direct_purchase_authorized_by && ! $pr->direct_purchase_authorization_rejected) {
             return true;
         }
+        if ($pr && $pr->isQuickPurchase() && $pr->status === 'Aprobada') {
+            return $this->line_authorization_status !== self::LINE_AUTH_REJECTED;
+        }
 
         return false;
     }

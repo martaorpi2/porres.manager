@@ -15,7 +15,12 @@ class StockLevelRequest extends FormRequest
     {
         return [
             'product_id' => ['required', 'exists:products,id'],
-            'location_id' => ['required', 'exists:locations,id'],
+            'location_id' => ['required', 'exists:locations,id', function ($attribute, $value, $fail) {
+                $location = \App\Models\Location::find($value);
+                if (! $location || ! in_array($location->name, \App\Models\Location::warehouseNames(), true)) {
+                    $fail('El depósito seleccionado no es válido.');
+                }
+            }],
             'quantity' => ['required', 'integer', 'min:0'],
             'date' => ['required', 'date'],
             'document_kind' => ['required', 'in:factura,remito'],

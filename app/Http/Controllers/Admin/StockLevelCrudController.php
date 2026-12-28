@@ -46,6 +46,9 @@ class StockLevelCrudController extends CrudController
         
         // Cargar relación location para evitar problemas con whereHas
         CRUD::addClause('with', ['location', 'product', 'supplierInvoice.supplier', 'remito.supplier']);
+        CRUD::addClause('whereHas', 'location', function ($query) {
+            $query->whereIn('name', \App\Models\Location::warehouseNames());
+        });
         
         // Ocultar botones de editar y eliminar para role_admin_institucion y role_representante_legal
         $user = backpack_user();
@@ -80,10 +83,11 @@ class StockLevelCrudController extends CrudController
             if ($userAreas->isNotEmpty()) {
                 // Mapear nombres de áreas a nombres de ubicaciones
                 $areaLocationMap = [
-                    'Informática' => 'Informática',
-                    'Mantenimiento' => 'Mantenimiento',
-                    'Salud' => 'Insumos de Salud',
-                    'Insumos Generales' => 'Insumos Generales',
+                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
+                    'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
+                    'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                    'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                    'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
                 ];
                 
                 $locationNames = [];
@@ -221,7 +225,7 @@ class StockLevelCrudController extends CrudController
                     'Salud' => ['Material Médico', 'Reactivos'],
                     'Insumos de Salud' => ['Material Médico', 'Reactivos'],
                     'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
-                    'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales'],
+                    'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
                 ];
                 
                 // Obtener todas las categorías permitidas para las áreas del usuario
@@ -280,9 +284,10 @@ class StockLevelCrudController extends CrudController
                 if ($userAreas->isNotEmpty()) {
                     // Mapear nombres de áreas a nombres de ubicaciones
                     $areaLocationMap = [
-                        'Informática' => 'Informática',
+                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
                         'Mantenimiento' => 'Mantenimiento',
                         'Salud' => 'Insumos de Salud',
+                        'Insumos de Salud' => 'Insumos de Salud',
                         'Insumos Generales' => 'Insumos Generales',
                     ];
                     
@@ -303,12 +308,7 @@ class StockLevelCrudController extends CrudController
                 }
             } else {
                 // Para otros roles, mostrar todas las ubicaciones de áreas de responsabilidad
-                return $query->whereIn('name', [
-                    'Informática',
-                    'Mantenimiento',
-                    'Insumos de Salud',
-                    'Insumos Generales'
-                ])->get();
+                return $query->whereIn('name', \App\Models\Location::warehouseNames())->get();
             }
         };
         
@@ -499,9 +499,10 @@ HTML,
                     
                     // Mapear nombres de áreas a nombres de ubicaciones
                     $areaLocationMap = [
-                        'Informática' => 'Informática',
+                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
                         'Mantenimiento' => 'Mantenimiento',
                         'Salud' => 'Insumos de Salud',
+                        'Insumos de Salud' => 'Insumos de Salud',
                         'Insumos Generales' => 'Insumos Generales',
                     ];
                     
@@ -549,9 +550,10 @@ HTML,
                     
                     // Mapear nombres de áreas a nombres de ubicaciones
                     $areaLocationMap = [
-                        'Informática' => 'Informática',
+                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
                         'Mantenimiento' => 'Mantenimiento',
                         'Salud' => 'Insumos de Salud',
+                        'Insumos de Salud' => 'Insumos de Salud',
                         'Insumos Generales' => 'Insumos Generales',
                     ];
                     
@@ -579,9 +581,10 @@ HTML,
                     $userAreas = \App\Models\ResponsibilityArea::where('responsible_user_id', $user->id)->pluck('name');
                     
                     $areaLocationMap = [
-                        'Informática' => 'Informática',
+                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
                         'Mantenimiento' => 'Mantenimiento',
                         'Salud' => 'Insumos de Salud',
+                        'Insumos de Salud' => 'Insumos de Salud',
                         'Insumos Generales' => 'Insumos Generales',
                     ];
                     

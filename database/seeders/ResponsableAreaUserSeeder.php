@@ -38,14 +38,13 @@ class ResponsableAreaUserSeeder extends Seeder
             $this->command->info('✓ Usuario responsable.area@admin ya tiene el rol role_responsable_area');
         }
         
-        // Asignar área Informática al usuario (si existe)
-        $areaInformatica = \App\Models\ResponsibilityArea::where('name', 'Informática')->first();
-        if ($areaInformatica) {
-            $areaInformatica->responsible_user_id = $user->id;
-            $areaInformatica->save();
-            $this->command->info('✓ Área Informática asignada al usuario responsable.area@admin');
+        $areaGeneral = \App\Models\ResponsibilityArea::where('name', 'Insumos Generales')->first();
+        if ($areaGeneral) {
+            $areaGeneral->responsible_user_id = $user->id;
+            $areaGeneral->save();
+            $this->command->info('✓ Área Insumos Generales asignada al usuario responsable.area@admin');
         } else {
-            $this->command->warn('⚠ Área Informática no encontrada. Debes asignarla manualmente.');
+            $this->command->warn('⚠ Área Insumos Generales no encontrada. Debes asignarla manualmente.');
         }
     }
 }

@@ -41,12 +41,9 @@ class InventorySeeder extends Seeder
         // 2. Crear Ubicaciones
         $this->command->info('Creando Ubicaciones...');
         $ubicaciones = [
-            ['name' => 'Almacén Principal', 'description' => 'Almacén central de la empresa'],
-            ['name' => 'Depósito A', 'description' => 'Depósito para productos perecederos'],
-            ['name' => 'Depósito B', 'description' => 'Depósito para productos no perecederos'],
-            ['name' => 'Oficina', 'description' => 'Almacén de oficina para suministros'],
-            ['name' => 'Cocina', 'description' => 'Almacén de cocina y comedor'],
-            ['name' => 'Limpieza', 'description' => 'Almacén de productos de limpieza'],
+            ['name' => 'Insumos Generales', 'description' => 'Depósito de material de oficina y limpieza'],
+            ['name' => 'Insumos de Salud', 'description' => 'Depósito de material médico y reactivos'],
+            ['name' => 'Mantenimiento', 'description' => 'Depósito de herramientas y repuestos'],
         ];
 
         $ubicacionesCreadas = [];

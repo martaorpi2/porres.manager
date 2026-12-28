@@ -259,66 +259,16 @@ class PurchaseRequestCrudController extends CrudController
         // Verificar si viene de una solicitud general
         $convertedFrom = request()->get('converted_from');
         $generalRequest = null;
-        $existingProducts = [];
 
         if ($convertedFrom) {
-            // Cargar la solicitud general con detalles, productos (incluyendo stockLevels) y entregas
-            $generalRequest = \App\Models\GeneralRequest::with(['details.product.stockLevels', 'deliveries.details'])->find($convertedFrom);
-
-            // Cargar productos de la solicitud general para pre-cargarlos en el formulario
-            // Solo mostrar productos con cantidades faltantes (no totalmente entregados)
-            // Los precios se establecen en 0, ya que el sector de compras los asignará después
-            if ($generalRequest && $generalRequest->details) {
-                foreach ($generalRequest->details as $detail) {
-                    if ($detail->product) {
-                        // Calcular cantidad entregada
-                        $deliveredQuantity = 0;
-                        if ($generalRequest->deliveries) {
-                            foreach ($generalRequest->deliveries as $delivery) {
-                                $deliveryDetail = $delivery->details->where('product_id', $detail->product_id)->first();
-                                if ($deliveryDetail) {
-                                    $deliveredQuantity += $deliveryDetail->delivered_quantity ?? 0;
-                                }
-                            }
-                        }
-
-                        // Calcular cantidad faltante
-                        $requestedQuantity = $detail->requested_quantity ?? 0;
-                        $pendingQuantity = max(0, $requestedQuantity - $deliveredQuantity);
-
-                        // Solo incluir productos con cantidad faltante > 0
-                        if ($pendingQuantity > 0) {
-                            // Calcular stock total del producto
-                            $stockTotal = $detail->product->stockLevels->sum('quantity') ?? 0;
-
-                            $existingProducts[] = [
-                                'product_id' => $detail->product_id,
-                                'product_name' => $detail->product->name ?? 'Producto no encontrado',
-                                'name' => $detail->product->name ?? 'Producto no encontrado',
-                                'unit' => $detail->product->unit_measurement ?? 'unidad',
-                                'description' => $detail->product->description ?? '',
-                                'quantity' => $pendingQuantity, // Usar cantidad faltante en lugar de solicitada
-                                'price' => 0, // Precio inicial en 0, el sector de compras lo asignará
-                                'specifications' => $detail->specifications ?? '',
-                                'product_description' => $detail->product_description ?? '',
-                                'minimum_stock' => $detail->product->minimum_stock ?? 0,
-                                'stock_total' => $stockTotal,
-                            ];
-                        }
-                    }
-                }
+            $generalRequest = \App\Models\GeneralRequest::with(['deliveries.details.product'])->find($convertedFrom);
+            if ($generalRequest && $generalRequest->isFullyConverted()) {
+                abort(403, 'Esta solicitud general ya fue convertida en forma total.');
             }
         }
 
         // Setup common fields
         $this->setupCreateFields();
-
-        // Si hay productos existentes de la solicitud general, reemplazar el campo de productos
-        if (! empty($existingProducts)) {
-            CRUD::modifyField('products_selection', [
-                'value' => $this->getProductsSelectionHtml($existingProducts, $generalRequest->area_id ?? null),
-            ]);
-        }
 
         // Override defaults if converting from general request
         if ($generalRequest) {
@@ -348,34 +298,49 @@ class PurchaseRequestCrudController extends CrudController
             // Establecer el valor del campo oculto que ya está definido en setupCreateFields
             CRUD::modifyField('converted_from_general_request_id', ['value' => $convertedFrom]);
 
-            // Mostrar información de la solicitud general
             $generalRequestInfo = '';
-            if ($convertedFrom) {
-                $generalRequest = \App\Models\GeneralRequest::with(['deliveries.details'])->find($convertedFrom);
-                if ($generalRequest) {
-                    $productsCount = count($existingProducts);
-                    $hasDeliveries = $generalRequest->deliveries && $generalRequest->deliveries->isNotEmpty();
-                    $deliveryNote = $hasDeliveries ? ' Solo se muestran los productos con cantidades faltantes (no totalmente entregados).' : '';
-                    $generalRequestInfo = '<div class="alert alert-info">
-                        <h5><i class="la la-info-circle"></i> Conversión desde Solicitud General</h5>
-                        <p><strong>Número:</strong> '.($generalRequest->number ?? 'N/A').'</p>
-                        <p><strong>Título:</strong> '.($generalRequest->title ?? 'N/A').'</p>
-                        <p><strong>Descripción:</strong> '.($generalRequest->description ?? 'N/A').'</p>
-                        <p><strong>Productos:</strong> '.$productsCount.' producto(s) con cantidades faltantes cargado(s) desde la solicitud general.'.$deliveryNote.' Puede editarlos o eliminarlos antes de guardar.</p>
-                    </div>';
+            if ($generalRequest) {
+                $deliveredHtml = '';
+                $deliveredByProduct = [];
+                foreach ($generalRequest->deliveries as $delivery) {
+                    foreach ($delivery->details as $deliveryDetail) {
+                        $productId = (int) $deliveryDetail->product_id;
+                        if (! isset($deliveredByProduct[$productId])) {
+                            $deliveredByProduct[$productId] = [
+                                'name' => $deliveryDetail->product->name ?? ('Producto #'.$productId),
+                                'quantity' => 0,
+                            ];
+                        }
+                        $deliveredByProduct[$productId]['quantity'] += (int) ($deliveryDetail->delivered_quantity ?? 0);
+                    }
                 }
+                if ($deliveredByProduct !== []) {
+                    $deliveredHtml .= '<p class="mb-1"><strong>Ya entregado desde depósito:</strong></p><ul class="mb-2">';
+                    foreach ($deliveredByProduct as $row) {
+                        $deliveredHtml .= '<li>'.e($row['name']).': '.number_format($row['quantity']).'</li>';
+                    }
+                    $deliveredHtml .= '</ul>';
+                }
+
+                $generalRequestInfo = '<div class="alert alert-info">
+                    <h5><i class="la la-info-circle"></i> Conversión desde Solicitud General</h5>
+                    <p><strong>Número:</strong> '.e($generalRequest->number ?? 'N/A').'</p>
+                    <p><strong>Título:</strong> '.e($generalRequest->title ?? 'N/A').'</p>
+                    <p class="mb-1"><strong>Detalle de lo solicitado:</strong></p>
+                    <p>'.nl2br(e($generalRequest->description ?? 'N/A')).'</p>
+                    '.$deliveredHtml.'
+                    <p class="mb-0">Cargá los productos de esta solicitud de compra y elegí si la conversión es parcial o total.</p>
+                </div>';
             }
 
             CRUD::field('general_request_info')->label('Información de Solicitud General')->type('custom_html')
                 ->value($generalRequestInfo.'
                 <script>
                 document.addEventListener("DOMContentLoaded", function() {
-                    // Asegurar que el campo oculto tenga el valor correcto
                     var hiddenField = document.querySelector("input[name=\'converted_from_general_request_id\']");
                     if (hiddenField) {
                         hiddenField.value = "'.$convertedFrom.'";
                     } else {
-                        // Si no existe, crearlo
                         hiddenField = document.createElement("input");
                         hiddenField.type = "hidden";
                         hiddenField.name = "converted_from_general_request_id";
@@ -384,6 +349,20 @@ class PurchaseRequestCrudController extends CrudController
                     }
                 });
                 </script>');
+
+            CRUD::addField([
+                'name' => 'general_conversion_scope',
+                'label' => 'Alcance de la conversión',
+                'type' => 'select_from_array',
+                'options' => [
+                    'parcial' => 'Conversión parcial',
+                    'total' => 'Conversión total',
+                ],
+                'allows_null' => true,
+                'default' => null,
+                'hint' => 'Parcial: la solicitud general sigue abierta para otras compras o entregas. Total: se cierra la conversión de esta solicitud general.',
+                'wrapper' => ['class' => 'form-group col-sm-12 col-md-6 mb-3'],
+            ]);
         }
     }
 
@@ -722,6 +701,7 @@ class PurchaseRequestCrudController extends CrudController
             ->type('select')
             ->model('App\Models\ResponsibilityArea')
             ->attribute('name')
+            ->options(fn ($query) => $query->whereIn('name', \App\Models\ResponsibilityArea::canonicalNames())->where('is_active', true)->orderBy('name')->get())
             ->validationRules('required|exists:responsibility_areas,id')
             ->wrapper($col3);
 
@@ -1110,7 +1090,7 @@ class PurchaseRequestCrudController extends CrudController
                     'Salud' => ['Material Médico', 'Reactivos'],
                     'Insumos de Salud' => ['Material Médico', 'Reactivos'],
                     'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
-                    'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales'],
+                    'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
                 ];
 
                 // Obtener las categorías permitidas para esta área
@@ -1542,6 +1522,35 @@ class PurchaseRequestCrudController extends CrudController
                     }
                 }
             }
+
+            $generalRequestForConversion = \App\Models\GeneralRequest::find($convertedFrom);
+            if (! $generalRequestForConversion) {
+                \Alert::error('La solicitud general de origen no existe.')->flash();
+
+                return redirect()->back()->withInput();
+            }
+            if ($generalRequestForConversion->isFullyConverted()) {
+                \Alert::error('Esta solicitud general ya fue convertida en forma total.')->flash();
+
+                return redirect()->back();
+            }
+
+            $conversionScope = $request->input('general_conversion_scope');
+            if (! in_array($conversionScope, ['parcial', 'total'], true)) {
+                \Alert::error('Elegí si la conversión es parcial o total.')->flash();
+
+                return redirect()->back()->withInput();
+            }
+
+            $selectedProductsForConversion = $request->input('selected_products');
+            $decodedProducts = is_array($selectedProductsForConversion)
+                ? $selectedProductsForConversion
+                : json_decode((string) $selectedProductsForConversion, true);
+            if (! is_array($decodedProducts) || $decodedProducts === []) {
+                \Alert::error('Cargá al menos un producto para convertir la solicitud general a compra.')->flash();
+
+                return redirect()->back()->withInput();
+            }
         }
 
         \Log::info('Parámetro converted_from desde URL:', ['converted_from' => request()->get('converted_from')]);
@@ -1551,6 +1560,7 @@ class PurchaseRequestCrudController extends CrudController
         // Si viene de una conversión, asegurar que se guarde el ID
         if ($convertedFrom) {
             $dataToSave['converted_from_general_request_id'] = $convertedFrom;
+            $dataToSave['general_conversion_scope'] = $request->input('general_conversion_scope');
             \Log::info('Agregado converted_from_general_request_id a datos:', ['id' => $convertedFrom]);
         }
 
@@ -1596,18 +1606,9 @@ class PurchaseRequestCrudController extends CrudController
             $item->refresh();
             \Log::info('Item creado:', ['id' => $item->id, 'converted_from_general_request_id' => $item->converted_from_general_request_id]);
 
-            // Verificar si el usuario seleccionó productos manualmente
             $selectedProducts = $request->input('selected_products');
             $hasManualProducts = ! empty($selectedProducts) && $selectedProducts !== '[]';
 
-            // Si viene de una solicitud general y NO hay productos seleccionados manualmente,
-            // replicar automáticamente los productos de la solicitud general
-            if ($item->converted_from_general_request_id && ! $hasManualProducts) {
-                \Log::info('Replicando productos desde solicitud general');
-                $this->replicateProductsFromGeneralRequest($item);
-            }
-
-            // Procesar productos seleccionados manualmente (si el usuario los seleccionó)
             if ($hasManualProducts) {
                 \Log::info('Procesando productos seleccionados manualmente');
                 $this->processSelectedProducts($item, $request);
@@ -1630,74 +1631,29 @@ class PurchaseRequestCrudController extends CrudController
             // Actualizar estado de la solicitud general si viene de una conversión
             if ($item->converted_from_general_request_id) {
                 \Log::info('Intentando actualizar solicitud general:', ['id' => $item->converted_from_general_request_id]);
-                $generalRequest = \App\Models\GeneralRequest::with('details.product', 'deliveries.details')
+                $generalRequest = \App\Models\GeneralRequest::with('deliveries.details')
                     ->find($item->converted_from_general_request_id);
                 if ($generalRequest) {
-                    // Verificar si tiene entregas para determinar el estado correcto
-                    $hasAnyDelivery = false;
-                    $allDelivered = true;
-                    $hasDetails = false;
-
-                    // Verificar el estado de entrega de cada producto
-                    foreach ($generalRequest->details as $detail) {
-                        $requestedQty = $detail->requested_quantity ?? 0;
-
-                        if ($requestedQty <= 0) {
-                            continue;
-                        }
-
-                        $hasDetails = true;
-
-                        // Calcular cantidad entregada
-                        $deliveredQty = 0;
-                        foreach ($generalRequest->deliveries as $delivery) {
-                            $deliveryDetail = $delivery->details->where('product_id', $detail->product_id)->first();
-                            if ($deliveryDetail) {
-                                $deliveredQty += $deliveryDetail->delivered_quantity ?? 0;
-                            }
-                        }
-
-                        if ($deliveredQty > 0) {
-                            $hasAnyDelivery = true;
-                        }
-
-                        // Si este producto no está completamente entregado, entonces no todos están entregados
-                        if ($deliveredQty < $requestedQty) {
-                            $allDelivered = false;
-                        }
+                    $conversionScope = $item->general_conversion_scope === 'parcial' ? 'parcial' : 'total';
+                    $hasAnyDelivery = $generalRequest->deliveries->contains(function ($delivery) {
+                        return $delivery->details && $delivery->details->isNotEmpty();
+                    });
+                    $newStatus = $generalRequest->status;
+                    if ($hasAnyDelivery && $generalRequest->status !== 'archivada' && $generalRequest->status !== 'entregada_totalmente') {
+                        $newStatus = 'entregada_parcialmente';
                     }
-
-                    // Determinar el estado según las entregas
-                    $newStatus = 'revisada_area'; // Por defecto, si no hay entregas
-
-                    if ($hasDetails && $hasAnyDelivery) {
-                        // Si hay entregas, determinar si es parcial o total
-                        if ($allDelivered) {
-                            $newStatus = 'entregada_totalmente';
-                        } else {
-                            $newStatus = 'entregada_parcialmente';
-                        }
-                    }
-
-                    // No cambiar el estado si está archivada
                     if ($generalRequest->status === 'archivada') {
                         $newStatus = 'archivada';
                     }
 
-                    // Actualizar la solicitud general
                     $generalRequest->update([
-                        'is_converted' => true,
+                        'conversion_scope' => $conversionScope,
+                        'is_converted' => $conversionScope === 'total',
                         'status' => $newStatus,
                     ]);
 
-                    \Log::info('Solicitud general actualizada exitosamente:', [
-                        'id' => $generalRequest->id,
-                        'is_converted' => $generalRequest->is_converted,
-                        'status' => $newStatus,
-                        'has_deliveries' => $hasAnyDelivery,
-                    ]);
-
-                    \Alert::info('La solicitud general '.$generalRequest->number.' ha sido marcada como convertida a compra y su estado ha sido actualizado a: '.ucfirst(str_replace('_', ' ', $newStatus)).'.')->flash();
+                    $scopeLabel = $conversionScope === 'parcial' ? 'parcial' : 'total';
+                    \Alert::info('La solicitud general '.$generalRequest->number.' quedó con conversión '.$scopeLabel.'.')->flash();
                 } else {
                     \Log::error('No se encontró la solicitud general con ID:', ['id' => $item->converted_from_general_request_id]);
                 }
@@ -3137,7 +3093,7 @@ class PurchaseRequestCrudController extends CrudController
      */
     private function blocksNotifyComprasForInsufficientQuotations(\App\Models\PurchaseRequest $purchaseRequest): bool
     {
-        if ($this->isDirectPurchaseAuthorizedForWorkflow($purchaseRequest)) {
+        if ($this->isDirectPurchaseAuthorizedForWorkflow($purchaseRequest) || $purchaseRequest->isQuickPurchase()) {
             return false;
         }
         $purchaseRequest->loadMissing('marketRates');
@@ -3291,7 +3247,7 @@ class PurchaseRequestCrudController extends CrudController
             || $purchaseRequest->marketRates->contains(function ($mr) {
                 return (bool) ($mr->is_selected ?? false);
             });
-        if (! $purchaseRequest->is_direct_purchase && ! $hasAnySelectedQuotation) {
+        if (! $purchaseRequest->skipsQuotationRequirement() && ! $hasAnySelectedQuotation) {
             \Alert::error('Debe seleccionar al menos una cotización antes de aprobar la solicitud.')->flash();
 
             return redirect()->route('purchase-request.show', $id);
@@ -3350,7 +3306,11 @@ class PurchaseRequestCrudController extends CrudController
         foreach ($purchaseRequest->details as $detail) {
             $decision = $detailDecisions[$detail->id] ?? \App\Models\PurchaseRequestDetail::LINE_AUTH_REJECTED;
             if ($decision === \App\Models\PurchaseRequestDetail::LINE_AUTH_APPROVED) {
-                $approvedSubtotal += $detail->quotationSubtotalForPurchase($purchaseRequest);
+                $lineAmount = $detail->quotationSubtotalForPurchase($purchaseRequest);
+                if ($lineAmount <= 0 && $purchaseRequest->isQuickPurchase()) {
+                    $lineAmount = (float) ($detail->estimated_unit_price ?? 0) * (float) ($detail->requested_quantity ?? 0);
+                }
+                $approvedSubtotal += $lineAmount;
             } else {
                 $label = $detail->product ? $detail->product->name : ($detail->product_description ?? 'Producto #'.$detail->product_id);
                 $rejectedItemsForMail[] = [
@@ -3398,6 +3358,9 @@ class PurchaseRequestCrudController extends CrudController
         $comprasLimit = \App\Models\PurchaseAuthorizationLimit::getLimitForRole('role_responsable_compras');
         if (! $purchaseRequest->is_direct_purchase && $approvedSubtotal <= 0 && $anyApproved) {
             $amountForLimits = $this->recalculateSelectedQuotationsTotalForPurchaseRequest($purchaseRequest);
+            if ($amountForLimits <= 0 && $purchaseRequest->isQuickPurchase()) {
+                $amountForLimits = (float) ($purchaseRequest->total_amount ?? 0);
+            }
         }
         $requiresAdminApproval = $amountForLimits > $comprasLimit;
 
@@ -4168,6 +4131,34 @@ class PurchaseRequestCrudController extends CrudController
         return redirect()->back();
     }
 
+    private function renderQuickPurchaseOrderFormHtml(\App\Models\PurchaseRequest $entry): string
+    {
+        if ($entry->status !== 'Aprobada') {
+            return '<div class="mt-3 alert alert-warning"><i class="la la-exclamation-triangle"></i> <strong>Atención:</strong> La solicitud debe estar aprobada antes de generar la orden de compra.</div>';
+        }
+
+        $hasQuote = $entry->hasQuotationSelectionResolved();
+        $html = '<div class="mt-3"><div class="alert alert-success"><i class="la la-check-circle"></i> <strong>Compra rápida:</strong> no requiere cotización. Puede generar la orden de compra.</div>';
+        $html .= '<form method="POST" action="'.route('purchase-request.generate-purchase-order', $entry->id).'">'.csrf_field();
+        $html .= $this->renderPurchaseOrderIssueDateFieldHtml();
+
+        if (! $hasQuote) {
+            $suppliers = \App\Models\Supplier::query()->orderBy('company_name')->get();
+            $html .= '<div class="row mb-3"><div class="col-md-6">';
+            $html .= '<label for="quick_purchase_supplier_id_'.$entry->id.'" class="form-label">Proveedor <span class="text-danger">*</span></label>';
+            $html .= '<select name="supplier_id" id="quick_purchase_supplier_id_'.$entry->id.'" class="form-control" required>';
+            $html .= '<option value="">Seleccione un proveedor</option>';
+            foreach ($suppliers as $supplier) {
+                $html .= '<option value="'.$supplier->id.'">'.e($supplier->company_name).'</option>';
+            }
+            $html .= '</select></div></div>';
+        }
+
+        $html .= '<button type="submit" class="btn btn-primary" onclick="return confirm(\'¿Está seguro de generar la orden de compra?\')"><i class="la la-shopping-cart"></i> Generar Orden de Compra</button></form></div>';
+
+        return $html;
+    }
+
     private function renderPurchaseOrderIssueDateFieldHtml(): string
     {
         return '<div class="row mb-3"><div class="col-md-4">'
@@ -4212,6 +4203,8 @@ class PurchaseRequestCrudController extends CrudController
                 $html .= $this->renderPurchaseOrderIssueDateFieldHtml();
                 $html .= '<button type="submit" class="btn btn-primary" onclick="return confirm(\'¿Está seguro de generar la orden de compra?\')"><i class="la la-shopping-cart"></i> Generar Orden de Compra</button></form></div>';
             }
+        } elseif ($entry->isQuickPurchase()) {
+            $html .= $this->renderQuickPurchaseOrderFormHtml($entry);
         } elseif ($totalAmount > $threshold) {
             if ($entry->status !== 'Aprobada') {
                 $html .= '<div class="mt-3 alert alert-warning"><i class="la la-exclamation-triangle"></i> <strong>Atención:</strong> La solicitud debe estar aprobada antes de generar la orden de compra.</div>';
@@ -4284,6 +4277,7 @@ class PurchaseRequestCrudController extends CrudController
             'details.product',
             'details.selectedMarketRate.supplier',
             'details.selectedMarketRate.quoteDetails.product',
+            'marketRates',
             'responsibilityArea',
         ])->findOrFail($id);
 
@@ -4318,6 +4312,17 @@ class PurchaseRequestCrudController extends CrudController
             return $this->generatePurchaseOrderWithoutQuote($purchaseRequest, $purchaseRequest->direct_purchase_supplier_id);
         }
 
+        if ($purchaseRequest->isQuickPurchase() && ! $purchaseRequest->hasQuotationSelectionResolved()) {
+            $supplierId = (int) request()->input('supplier_id');
+            if ($supplierId <= 0 || ! \App\Models\Supplier::query()->whereKey($supplierId)->exists()) {
+                \Alert::error('Para generar la orden de una compra rápida sin cotización, seleccione un proveedor.')->flash();
+
+                return redirect()->back();
+            }
+
+            return $this->generatePurchaseOrderWithoutQuote($purchaseRequest, $supplierId);
+        }
+
         $totalAmount = $this->recalculatePurchaseOrderGenerationTotal($purchaseRequest);
         $purchaseRequest->update([
             'total_amount' => $totalAmount,
@@ -4333,13 +4338,13 @@ class PurchaseRequestCrudController extends CrudController
 
         // Flujo: asignación por producto (una OC con varios proveedores)
         if ($allDetailsHaveAssignment) {
-            if ($totalAmount > $threshold && $quotationsCount < $minQuotations) {
+            if (! $purchaseRequest->isQuickPurchase() && $totalAmount > $threshold && $quotationsCount < $minQuotations) {
                 \Alert::error('Para solicitudes mayores a $'.number_format($threshold, 2).' se requieren al menos '.$minQuotations.' cotizaciones.')->flash();
 
                 return redirect()->back();
             }
             $productsWithFewer = $purchaseRequest->getProductsWithFewerThanThreeQuotations();
-            if ($totalAmount > $threshold && $productsWithFewer->isNotEmpty()) {
+            if (! $purchaseRequest->isQuickPurchase() && $totalAmount > $threshold && $productsWithFewer->isNotEmpty()) {
                 \Alert::error('Cada producto debe estar en al menos '.$minQuotations.' cotizaciones. Productos faltantes: '.$productsWithFewer->pluck('name')->implode(', ').'.')->flash();
 
                 return redirect()->back();
@@ -4349,7 +4354,7 @@ class PurchaseRequestCrudController extends CrudController
         }
 
         // Flujo clásico: una cotización para toda la solicitud
-        if ($totalAmount > $threshold) {
+        if (! $purchaseRequest->isQuickPurchase() && $totalAmount > $threshold) {
             if ($quotationsCount < $minQuotations) {
                 $missingQuotes = max(0, $minQuotations - $quotationsCount);
                 \Alert::error('Para solicitudes de compra mayores a $'.number_format($threshold, 2).' se requieren al menos '.$minQuotations.' cotizaciones. Actualmente hay '.$quotationsCount.' cotización(es). Debe agregar '.$missingQuotes.' cotización(es) más antes de generar la orden de compra.')->flash();
@@ -4834,8 +4839,8 @@ class PurchaseRequestCrudController extends CrudController
 
                 $generalRequest = $entry->convertedFromGeneralRequest;
                 // Cargar los detalles de productos con entregas
-                $generalRequest->load('details.product', 'deliveries.details');
-                $generalDetails = $generalRequest->details;
+                $generalRequest->load('deliveries.details.product', 'purchaseRequests');
+                $generalDetails = collect();
 
                 $html = '<div class="card border-info">';
                 $html .= '<div class="card-header bg-info text-white">';
@@ -4870,8 +4875,12 @@ class PurchaseRequestCrudController extends CrudController
                 if ($generalRequest->description) {
                     $html .= '<div class="row mt-2">';
                     $html .= '<div class="col-12">';
-                    $html .= '<p class="mb-1"><strong>Descripción:</strong></p>';
+                    $html .= '<p class="mb-1"><strong>Detalle de lo solicitado:</strong></p>';
                     $html .= '<p class="text-muted small mb-2">'.nl2br(e($generalRequest->description)).'</p>';
+                    if ($entry->general_conversion_scope) {
+                        $scopeLabel = $entry->general_conversion_scope === 'parcial' ? 'parcial' : 'total';
+                        $html .= '<p class="mb-2"><strong>Conversión:</strong> '.$scopeLabel.'</p>';
+                    }
                     $html .= '</div>';
                     $html .= '</div>';
                 }
@@ -4964,7 +4973,7 @@ class PurchaseRequestCrudController extends CrudController
                 } else {
                     $html .= '<div class="row mt-2">';
                     $html .= '<div class="col-12">';
-                    $html .= '<p class="text-muted small mb-0"><em>No hay productos en esta solicitud general.</em></p>';
+                    $html .= '<p class="text-muted small mb-0"><em>Los productos de esta compra se cargaron al convertir la solicitud general.</em></p>';
                     $html .= '</div>';
                     $html .= '</div>';
                 }
@@ -5499,7 +5508,9 @@ class PurchaseRequestCrudController extends CrudController
                 }
 
                 if ($marketRates->isEmpty()) {
-                    $html .= '<div class="alert alert-warning">No hay cotizaciones disponibles para los productos de esta solicitud.</div>';
+                    $html .= $entry->isQuickPurchase()
+                        ? '<div class="alert alert-info">La compra rápida no requiere cotización. Puede cargar una si lo necesita.</div>'
+                        : '<div class="alert alert-warning">No hay cotizaciones disponibles para los productos de esta solicitud.</div>';
                 } else {
                     $html .= '<div class="table-responsive">';
                     $html .= '<table class="table table-striped table-bordered">';
@@ -6376,14 +6387,14 @@ class PurchaseRequestCrudController extends CrudController
 
                 $hasSelectedQuotation = ! empty($entry->selected_market_rate_id)
                     || $entry->marketRates()->where('is_selected', true)->exists();
-                if (! $entry->is_direct_purchase && ! $hasSelectedQuotation) {
+                if (! $entry->skipsQuotationRequirement() && ! $hasSelectedQuotation) {
                     $html .= '<div class="alert alert-warning mb-3">';
                     $html .= '<i class="la la-exclamation-triangle"></i> Debe seleccionar al menos una cotización en "Cotizaciones Disponibles" antes de aprobar.';
                     $html .= '</div>';
                 }
 
                 // Formulario para aprobar
-                if ($entry->is_direct_purchase || $hasSelectedQuotation) {
+                if ($entry->skipsQuotationRequirement() || $hasSelectedQuotation) {
                     $entry->loadMissing(['details.product']);
                     $html .= '<form method="POST" action="'.route('purchase-request.approve', $entry->id).'" class="mb-3">';
                     $html .= csrf_field();

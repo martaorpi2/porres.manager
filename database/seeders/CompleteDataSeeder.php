@@ -266,9 +266,8 @@ class CompleteDataSeeder extends Seeder
         $responsableRole = Role::where('name', 'role_responsable_area')->where('guard_name', 'backpack')->first();
         if ($responsableRole) {
             $responsablesData = [
-                'responsable_informatica' => ['name' => 'Responsable Informática', 'email' => 'responsable.informatica@admin', 'area' => 'Informática'],
                 'responsable_mantenimiento' => ['name' => 'Responsable Mantenimiento', 'email' => 'responsable.mantenimiento@admin', 'area' => 'Mantenimiento'],
-                'responsable_salud' => ['name' => 'Responsable Salud', 'email' => 'responsable.salud@admin', 'area' => 'Salud'],
+                'responsable_salud' => ['name' => 'Responsable Insumos de Salud', 'email' => 'responsable.salud@admin', 'area' => 'Insumos de Salud'],
                 'responsable_insumos' => ['name' => 'Responsable Insumos Generales', 'email' => 'responsable.insumos@admin', 'area' => 'Insumos Generales'],
             ];
             
@@ -294,17 +293,12 @@ class CompleteDataSeeder extends Seeder
     {
         $areasData = [
             [
-                'name' => 'Informática',
-                'description' => 'Responsable de equipos de cómputo, software y sistemas informáticos',
-                'responsible_user_id' => $users['responsable_informatica']->id ?? null,
-            ],
-            [
                 'name' => 'Mantenimiento',
                 'description' => 'Responsable de herramientas, repuestos y materiales de mantenimiento',
                 'responsible_user_id' => $users['responsable_mantenimiento']->id ?? null,
             ],
             [
-                'name' => 'Salud',
+                'name' => 'Insumos de Salud',
                 'description' => 'Responsable de material médico, reactivos y equipos de laboratorio',
                 'responsible_user_id' => $users['responsable_salud']->id ?? null,
             ],
@@ -386,10 +380,9 @@ class CompleteDataSeeder extends Seeder
         ];
         
         $allProducts = [
-            'Informática' => $infoProducts,
+            'Insumos Generales' => array_merge($generalProducts, $infoProducts),
             'Mantenimiento' => $mantProducts,
-            'Salud' => $saludProducts,
-            'Insumos Generales' => $generalProducts,
+            'Insumos de Salud' => $saludProducts,
         ];
         
         foreach ($allProducts as $areaName => $prods) {
@@ -432,11 +425,9 @@ class CompleteDataSeeder extends Seeder
     private function createLocations()
     {
         $locationsData = [
-            ['name' => 'Informática', 'description' => 'Depósito de equipos informáticos'],
             ['name' => 'Mantenimiento', 'description' => 'Depósito de herramientas y repuestos'],
             ['name' => 'Insumos de Salud', 'description' => 'Depósito de material médico y reactivos'],
             ['name' => 'Insumos Generales', 'description' => 'Depósito de material de oficina y limpieza'],
-            ['name' => 'Almacén Principal', 'description' => 'Almacén principal del instituto'],
         ];
         
         $locations = [];
@@ -775,7 +766,7 @@ class CompleteDataSeeder extends Seeder
     
     private function createReceptions($purchaseOrders, $users)
     {
-        $responsableUser = $users['responsable_informatica'] ?? \App\Models\User::first();
+        $responsableUser = $users['responsable_insumos'] ?? \App\Models\User::first();
         $receptions = [];
         
         // Asegurar que se creen al menos 2 recepciones
@@ -804,7 +795,7 @@ class CompleteDataSeeder extends Seeder
     
     private function createDeliveries($generalRequests, $users, $products)
     {
-        $responsableUser = $users['responsable_informatica'] ?? \App\Models\User::first();
+        $responsableUser = $users['responsable_insumos'] ?? \App\Models\User::first();
         $deliveriesCreated = 0;
         
         // Asegurar que se creen al menos 5 entregas

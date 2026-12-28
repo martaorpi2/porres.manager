@@ -469,16 +469,9 @@ class EducationalHealthDataSeeder extends Seeder
     private function createLocations()
     {
         $locations = [
-            'Laboratorio Principal',
-            'Laboratorio de Microbiología',
-            'Sala de Radiología',
-            'Quirófano 1',
-            'Quirófano 2',
-            'Banco de Sangre',
-            'Aula de Prácticas',
-            'Depósito Central',
-            'Sala de Instrumentación',
-            'Consultorio Médico',
+            'Insumos Generales',
+            'Insumos de Salud',
+            'Mantenimiento',
         ];
 
         foreach ($locations as $location) {
@@ -1483,12 +1476,6 @@ class EducationalHealthDataSeeder extends Seeder
         $users = \App\Models\User::all();
         
         $areas = [
-            [
-                'name' => 'Informática',
-                'description' => 'Responsable de equipos de cómputo, software y sistemas informáticos',
-                'responsible_user_id' => $users->random()->id,
-                'is_active' => true,
-            ],
             [
                 'name' => 'Insumos de Salud',
                 'description' => 'Responsable de material médico, reactivos y equipos de laboratorio',

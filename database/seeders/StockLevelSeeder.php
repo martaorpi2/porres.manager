@@ -20,13 +20,7 @@ class StockLevelSeeder extends Seeder
         // Obtener un usuario para last_updated_by
         $user = User::first();
 
-        // Definir las 4 ubicaciones que son depósitos de áreas de responsabilidad
-        $responsibilityLocations = [
-            'Insumos Generales',
-            'Mantenimiento', 
-            'Insumos de Salud',
-            'Informática'
-        ];
+        $responsibilityLocations = \App\Models\Location::warehouseNames();
 
         // Obtener los depósitos de responsabilidad
         $locations = Location::whereIn('name', $responsibilityLocations)->get();

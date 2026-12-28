@@ -16,7 +16,7 @@
     $isResponsableArea = $user && $user->hasResponsableAreaOrInstituteAuthorityRole();
     $isResponsableCompras = $user && $user->hasRole('role_responsable_compras', 'backpack');
     
-    if (!$entry->is_converted) {
+    if (! $entry->hasPurchaseConversion()) {
         if ($isAdmin) {
             // Los administradores del sistema pueden editar cualquier solicitud
             $canEdit = true;

@@ -64,7 +64,7 @@ class SupplierCrudController extends CrudController
                     'Salud' => ['Salud'],
                     'Insumos de Salud' => ['Salud'],
                     'Mantenimiento' => ['Herramientas'],
-                    'Insumos Generales' => ['Oficina', 'Insumos Generales'],
+                    'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
                 ];
                 
                 // Obtener todos los rubros permitidos para las áreas del usuario
@@ -224,7 +224,7 @@ class SupplierCrudController extends CrudController
                     'Salud' => ['Salud'],
                     'Insumos de Salud' => ['Salud'],
                     'Mantenimiento' => ['Herramientas'],
-                    'Insumos Generales' => ['Oficina', 'Insumos Generales'],
+                    'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
                 ];
                 
                 // Obtener todos los rubros permitidos para las áreas del usuario
@@ -401,7 +401,7 @@ class SupplierCrudController extends CrudController
                     'Salud' => ['Salud'],
                     'Insumos de Salud' => ['Salud'],
                     'Mantenimiento' => ['Herramientas'],
-                    'Insumos Generales' => ['Oficina', 'Insumos Generales'],
+                    'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
                 ];
                 
                 // Obtener todos los rubros permitidos para las áreas del usuario
@@ -497,7 +497,7 @@ class SupplierCrudController extends CrudController
                     'Salud' => ['Salud'],
                     'Insumos de Salud' => ['Salud'],
                     'Mantenimiento' => ['Herramientas'],
-                    'Insumos Generales' => ['Oficina', 'Insumos Generales'],
+                    'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
                 ];
                 
                 // Obtener todos los rubros permitidos para las áreas del usuario

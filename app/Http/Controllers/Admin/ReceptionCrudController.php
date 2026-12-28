@@ -927,7 +927,7 @@ class ReceptionCrudController extends CrudController
             
             if ($responsibilityArea) {
                 // Intentar encontrar una ubicación con el mismo nombre que el área de responsabilidad
-                $location = Location::where('name', $responsibilityArea->name)->first();
+                $location = Location::locationForArea($responsibilityArea->name);
                 
                 if ($location) {
                     return $location;

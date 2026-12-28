@@ -26,6 +26,7 @@ class PurchaseRequest extends Model
         'approved_date',
         'total_amount',
         'converted_from_general_request_id',
+        'general_conversion_scope',
         'attachments',
         'selected_market_rate_id',
         'selection_justification',
@@ -819,11 +820,25 @@ class PurchaseRequest extends Model
      */
     public function meetsMandatoryQuotationCoveragePerProduct(): bool
     {
+        if ($this->isQuickPurchase()) {
+            return true;
+        }
+
         if ((float) $this->total_amount <= self::quotationCoverageThresholdAmount()) {
             return true;
         }
 
         return $this->getProductsWithFewerThanThreeQuotations()->isEmpty();
+    }
+
+    public function isQuickPurchase(): bool
+    {
+        return $this->resolvedPurchaseType() === 'rapida';
+    }
+
+    public function skipsQuotationRequirement(): bool
+    {
+        return $this->isQuickPurchase() || (bool) $this->is_direct_purchase;
     }
 
     /**
@@ -976,6 +991,10 @@ class PurchaseRequest extends Model
                 $q->where('is_direct_purchase', false)
                     ->orWhereNull('direct_purchase_authorized_by')
                     ->orWhere('direct_purchase_authorization_rejected', true);
+            })
+            ->where(function ($q) {
+                $q->where('purchase_type', '!=', 'rapida')
+                    ->orWhereNull('purchase_type');
             })
             ->whereHas('details')
             ->whereRaw(

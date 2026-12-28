@@ -296,7 +296,48 @@ class AccountingAccount extends Model
             return false;
         }
 
-        return str_contains(self::fold($account->name), 'FONDO FIJO');
+        return in_array(self::pettyCashKind($account->name), ['compras', 'admin'], true);
+    }
+
+    public static function pettyCashKind(?string $name): ?string
+    {
+        $folded = self::fold((string) $name);
+        if (! str_contains($folded, 'FONDO FIJO')) {
+            return null;
+        }
+        if (str_contains($folded, 'COMPRA')) {
+            return 'compras';
+        }
+        if (str_contains($folded, 'ADMIN')) {
+            return 'admin';
+        }
+
+        return 'other';
+    }
+
+    public static function pettyCashNameError(?string $name, ?int $ignoreId = null): ?string
+    {
+        $kind = self::pettyCashKind($name);
+        if ($kind === null) {
+            return null;
+        }
+        if ($kind === 'other') {
+            return 'Solo se permiten los fondos fijos de Compras y de Administración.';
+        }
+
+        $duplicate = static::query()
+            ->where('is_grouping', false)
+            ->when($ignoreId, fn ($query) => $query->where('id', '!=', $ignoreId))
+            ->get()
+            ->first(fn (self $account) => self::pettyCashKind($account->name) === $kind);
+
+        if ($duplicate) {
+            return $kind === 'compras'
+                ? 'Ya existe el fondo fijo de Compras.'
+                : 'Ya existe el fondo fijo de Administración.';
+        }
+
+        return null;
     }
 
     public static function isBankAccount(self $account): bool

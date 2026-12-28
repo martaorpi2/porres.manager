@@ -31,8 +31,8 @@ class RegenerateRequestsSeeder extends Seeder
         // Crear áreas de responsabilidad si no existen
         if (\App\Models\ResponsibilityArea::count() == 0) {
             $this->command->info('Creando áreas de responsabilidad...');
-            \App\Models\ResponsibilityArea::create(['name' => 'Informática']);
-            \App\Models\ResponsibilityArea::create(['name' => 'Salud']);
+            \App\Models\ResponsibilityArea::create(['name' => 'Insumos Generales']);
+            \App\Models\ResponsibilityArea::create(['name' => 'Insumos de Salud']);
             \App\Models\ResponsibilityArea::create(['name' => 'Mantenimiento']);
         }
         

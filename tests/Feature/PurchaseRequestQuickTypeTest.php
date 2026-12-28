@@ -78,6 +78,70 @@ class PurchaseRequestQuickTypeTest extends TestCase
         }
     }
 
+    public function test_a_quick_purchase_does_not_require_a_quotation(): void
+    {
+        $user = $this->adminUser();
+        $area = ResponsibilityArea::query()->first();
+        $this->assertNotNull($area);
+
+        $suffix = substr(uniqid(), -6);
+        $product = \App\Models\Product::query()->first();
+        $this->assertNotNull($product);
+        $supplier = \App\Models\Supplier::query()->first();
+        $this->assertNotNull($supplier);
+
+        $purchaseRequest = PurchaseRequest::query()->create([
+            'request_number' => 'SC-TEST-'.$suffix,
+            'request_date' => now()->toDateString(),
+            'status' => 'Pendiente',
+            'priority' => 'Media',
+            'responsibility_area_id' => $area->id,
+            'requesting_user_id' => $user->id,
+            'created_by' => $user->id,
+            'purchase_type' => 'rapida',
+            'purchase_modality' => 'normal',
+            'justification' => 'Prueba compra rápida sin cotización',
+            'total_amount' => 1500,
+        ]);
+        $detail = \App\Models\PurchaseRequestDetail::query()->create([
+            'purchase_request_id' => $purchaseRequest->id,
+            'product_id' => $product->id,
+            'requested_quantity' => 1,
+            'estimated_unit_price' => 1500,
+            'estimated_total' => 1500,
+        ]);
+
+        try {
+            $show = $this->actingAs($user, 'backpack')->get('/admin/purchase-request/'.$purchaseRequest->id.'/show');
+            $show->assertOk();
+            $show->assertSee('La compra rápida no requiere cotización');
+            $show->assertDontSee('Debe seleccionar al menos una cotización');
+
+            $this->withoutMiddleware(ValidateCsrfToken::class);
+            $approve = $this->actingAs($user, 'backpack')->post('/admin/purchase-request/'.$purchaseRequest->id.'/approve', [
+                'approval_justification' => 'Compra rápida sin cotización',
+                'line_decision' => [$detail->id => \App\Models\PurchaseRequestDetail::LINE_AUTH_APPROVED],
+            ]);
+            $approve->assertRedirect();
+            $this->assertSame('Aprobada', $purchaseRequest->fresh()->status);
+
+            $generate = $this->actingAs($user, 'backpack')->post('/admin/purchase-request/'.$purchaseRequest->id.'/generate-purchase-order', [
+                'issue_date' => now()->toDateString(),
+                'supplier_id' => $supplier->id,
+            ]);
+            $generate->assertRedirect();
+            $this->assertSame('Completada', $purchaseRequest->fresh()->status);
+            $this->assertTrue($purchaseRequest->purchaseOrders()->exists());
+        } finally {
+            foreach ($purchaseRequest->purchaseOrders as $order) {
+                $order->details()->delete();
+                $order->delete();
+            }
+            $detail->delete();
+            $purchaseRequest->delete();
+        }
+    }
+
     public function test_a_quick_purchase_appears_in_the_list(): void
     {
         $user = $this->adminUser();

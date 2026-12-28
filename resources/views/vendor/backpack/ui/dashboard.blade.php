@@ -1746,14 +1746,19 @@
                                 'rechazada-analista' => ['bg' => '#dc3545', 'text' => '#fff', 'label' => 'Rechazada analista'],
                             ];
                             $color = $statusColors[$statusClass] ?? ['bg' => '#6c757d', 'text' => '#fff', 'label' => ucfirst(str_replace('_', ' ', $status))];
-                            $isConverted = $generalRequest->is_converted ?? false;
+                            $isConverted = $generalRequest->isFullyConverted();
+                            $isPartialConversion = $generalRequest->isPartiallyConverted();
                         @endphp
                         <span class="process-item-status status-{{ $statusClass }}" style="background-color: {{ $color['bg'] }} !important; color: {{ $color['text'] }} !important;">
                             {{ $color['label'] }}
                         </span>
                         @if($isConverted)
                             <span class="badge dashboard-badge-positive" style="margin-left: 5px;" title="Convertida a compra">
-                                <i class="la la-check-circle"></i> Convertida
+                                <i class="la la-check-circle"></i> Convertida total
+                            </span>
+                        @elseif($isPartialConversion)
+                            <span class="badge bg-warning text-dark" style="margin-left: 5px;" title="Conversión parcial">
+                                <i class="la la-adjust"></i> Convertida parcial
                             </span>
                         @else
                             <span class="badge bg-secondary" style="margin-left: 5px;" title="No convertida">
@@ -2060,14 +2065,19 @@
                                             'rechazada-analista' => ['bg' => '#dc3545', 'text' => '#fff', 'label' => 'Rechazada analista'],
                                         ];
                                         $color = $statusColors[$statusClass] ?? ['bg' => '#6c757d', 'text' => '#fff', 'label' => ucfirst(str_replace('_', ' ', $status))];
-                                        $isConverted = $flow['general_request']->is_converted ?? false;
+                                        $isConverted = $flow['general_request']->isFullyConverted();
+                                        $isPartialConversion = $flow['general_request']->isPartiallyConverted();
                                     @endphp
                                     <span class="process-item-status status-{{ $statusClass }}" style="background-color: {{ $color['bg'] }} !important; color: {{ $color['text'] }} !important;">
                                         {{ $color['label'] }}
                                     </span>
                                     @if($isConverted)
                                         <span class="badge dashboard-badge-positive" style="margin-left: 5px;" title="Convertida a compra">
-                                            <i class="la la-check-circle"></i> Convertida
+                                            <i class="la la-check-circle"></i> Convertida total
+                                        </span>
+                                    @elseif($isPartialConversion)
+                                        <span class="badge bg-warning text-dark" style="margin-left: 5px;" title="Conversión parcial">
+                                            <i class="la la-adjust"></i> Convertida parcial
                                         </span>
                                     @else
                                         <span class="badge bg-secondary" style="margin-left: 5px;" title="No convertida">

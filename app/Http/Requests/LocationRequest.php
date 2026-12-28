@@ -2,54 +2,58 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Location;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class LocationRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     *
-     * @return bool
-     */
     public function authorize()
     {
-        // only allow updates if the user is logged in
         return backpack_auth()->check();
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array
-     */
+    protected function prepareForValidation(): void
+    {
+        $id = $this->route('id');
+        if (! $id) {
+            return;
+        }
+
+        $location = Location::query()->find($id);
+        if ($location) {
+            $this->merge(['name' => $location->name]);
+        }
+    }
+
     public function rules()
     {
+        $id = $this->route('id');
+
         return [
-            // 'name' => 'required|min:5|max:255'
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::in(Location::warehouseNames()),
+                Rule::unique('locations', 'name')->ignore($id),
+            ],
+            'description' => ['nullable', 'string', 'max:255'],
         ];
     }
 
-    /**
-     * Get the validation attributes that apply to the request.
-     *
-     * @return array
-     */
     public function attributes()
     {
         return [
-            //
+            'name' => 'nombre',
+            'description' => 'descripción',
         ];
     }
 
-    /**
-     * Get the validation messages that apply to the request.
-     *
-     * @return array
-     */
     public function messages()
     {
         return [
-            //
+            'name.in' => 'Solo se permiten los depósitos Insumos Generales, Insumos de Salud y Mantenimiento.',
         ];
     }
 }

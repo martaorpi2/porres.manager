@@ -23,6 +23,7 @@ class GeneralRequest extends Model
         'attachments',
         'status',
         'is_converted',
+        'conversion_scope',
         'analyzed_by',
         'analyzed_at',
         'analysis_status',
@@ -34,6 +35,42 @@ class GeneralRequest extends Model
         'attachments' => 'array',
         'is_converted' => 'boolean',
     ];
+
+    public const CONVERSION_PARTIAL = 'parcial';
+
+    public const CONVERSION_TOTAL = 'total';
+
+    public function isFullyConverted(): bool
+    {
+        return (bool) $this->is_converted || $this->conversion_scope === self::CONVERSION_TOTAL;
+    }
+
+    public function isPartiallyConverted(): bool
+    {
+        return $this->conversion_scope === self::CONVERSION_PARTIAL && ! $this->isFullyConverted();
+    }
+
+    public function hasPurchaseConversion(): bool
+    {
+        if ($this->isFullyConverted() || $this->isPartiallyConverted()) {
+            return true;
+        }
+
+        return $this->purchaseRequests()->exists();
+    }
+
+    public function conversionScopeLabel(): string
+    {
+        if ($this->isFullyConverted()) {
+            return 'Convertida total';
+        }
+
+        if ($this->isPartiallyConverted() || $this->purchaseRequests()->exists()) {
+            return 'Convertida parcial';
+        }
+
+        return 'No convertida';
+    }
 
     public function createdBy()
     {

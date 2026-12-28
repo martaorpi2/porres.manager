@@ -23,6 +23,31 @@ class ResponsibilityArea extends Model
     ];
 
     /**
+     * @return list<string>
+     */
+    public static function canonicalNames(): array
+    {
+        return Location::warehouseNames();
+    }
+
+    public static function canonical()
+    {
+        return static::query()
+            ->whereIn('name', self::canonicalNames())
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function canonicalOptions(): array
+    {
+        return self::canonical()->pluck('name', 'id')->all();
+    }
+
+    /**
      * Get the user responsible for this area.
      */
     public function responsibleUser()
@@ -46,7 +71,7 @@ class ResponsibilityArea extends Model
         return match ($this->name) {
             'Mantenimiento' => 'M',
             'Insumos Generales' => 'G',
-            'Insumos de Salud' => 'S',
+            'Insumos de Salud', 'Salud' => 'S',
             'Informática' => 'I',
             default => strtoupper(mb_substr($this->name ?: 'X', 0, 1)),
         };

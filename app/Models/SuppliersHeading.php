@@ -52,7 +52,7 @@ class SuppliersHeading extends Model
             'Salud' => ['Salud'],
             'Insumos de Salud' => ['Salud'],
             'Mantenimiento' => ['Herramientas'],
-            'Insumos Generales' => ['Oficina', 'Insumos Generales'],
+            'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
         ];
 
         $allowedRubroNames = collect();

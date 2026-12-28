@@ -99,7 +99,7 @@ class ProductAssignmentController extends CrudController
         $generalRequest->load(['details.product', 'area', 'createdBy']);
         
         // Get all locations (deposits) for the dropdown
-        $locations = Location::all();
+        $locations = Location::warehouses();
         
         // Get stock levels for each product in the request
         $stockLevels = [];
@@ -120,7 +120,12 @@ class ProductAssignmentController extends CrudController
         $request->validate([
             'assignments' => 'required|array',
             'assignments.*.product_id' => 'required|exists:products,id',
-            'assignments.*.location_id' => 'required|exists:locations,id',
+            'assignments.*.location_id' => ['required', 'exists:locations,id', function ($attribute, $value, $fail) {
+                $location = \App\Models\Location::find($value);
+                if (! $location || ! in_array($location->name, \App\Models\Location::warehouseNames(), true)) {
+                    $fail('El depósito seleccionado no es válido.');
+                }
+            }],
             'assignments.*.assigned_quantity' => 'nullable|integer|min:0',
         ]);
 

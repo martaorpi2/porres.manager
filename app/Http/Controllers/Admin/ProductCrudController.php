@@ -390,6 +390,8 @@ class ProductCrudController extends CrudController
                 'Insumos Generales',
                 'Material Descartable',
                 'Consumibles Médicos',
+                'Equipos Informáticos',
+                'Software',
             ],
         ];
     }

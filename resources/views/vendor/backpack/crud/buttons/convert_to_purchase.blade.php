@@ -1,6 +1,6 @@
 @php
     $hasAccess = $crud->hasAccess('show', $entry);
-    $notConverted = !$entry->is_converted;
+    $notConverted = ! $entry->isFullyConverted();
     
     // Verificar si el estado es "entregada_totalmente" (no se puede convertir)
     $isFullyDelivered = $entry->status === 'entregada_totalmente';
@@ -22,29 +22,8 @@
         }
     }
     
-    // Verificar si hay productos sin suficiente stock
-    $hasInsufficientStock = false;
-    if ($entry->details && $entry->details->count() > 0) {
-        // Cargar los detalles con los productos si no están cargados
-        $entry->load('details.product');
-        
-        foreach ($entry->details as $detail) {
-            if ($detail->product_id) {
-                // Calcular stock total disponible para este producto (sumando todas las ubicaciones)
-                $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)->sum('quantity');
-                $requestedQuantity = $detail->requested_quantity ?? 0;
-                
-                // Si al menos un producto no tiene suficiente stock, mostrar el botón
-                if ($stockAvailable < $requestedQuantity) {
-                    $hasInsufficientStock = true;
-                    break;
-                }
-            }
-        }
-    } else {
-        // Si no tiene detalles, permitir convertir (el usuario puede agregarlos al convertir)
-        $hasInsufficientStock = true;
-    }
+    // La solicitud general ya no carga productos: se pueden convertir siempre que no esté cerrada.
+    $hasInsufficientStock = true;
     
     // Para role_responsable_area, permitir convertir si tiene acceso a la solicitud (aunque tenga stock suficiente)
     // Para otros roles, solo si hay productos sin suficiente stock

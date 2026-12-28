@@ -1226,10 +1226,11 @@ class DashboardController extends Controller
     private function getAreaLocationMap()
     {
         return [
-            'Informática' => 'Informática',
-            'Mantenimiento' => 'Mantenimiento',
-            'Salud' => 'Insumos de Salud',
-            'Insumos Generales' => 'Insumos Generales',
+            'Informática' => Location::WAREHOUSE_GENERAL,
+            'Mantenimiento' => Location::WAREHOUSE_MAINTENANCE,
+            'Salud' => Location::WAREHOUSE_HEALTH,
+            'Insumos de Salud' => Location::WAREHOUSE_HEALTH,
+            'Insumos Generales' => Location::WAREHOUSE_GENERAL,
         ];
     }
 
@@ -1273,7 +1274,7 @@ class DashboardController extends Controller
             'Salud' => ['Material Médico', 'Reactivos'],
             'Insumos de Salud' => ['Material Médico', 'Reactivos'],
             'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
-            'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales'],
+            'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
         ];
 
         // Obtener todas las categorías permitidas para las áreas del usuario

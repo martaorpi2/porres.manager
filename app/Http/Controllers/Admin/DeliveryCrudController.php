@@ -247,9 +247,6 @@ class DeliveryCrudController extends CrudController
             }
 
             if (! $generalRequestId && ! $fromPurchase && $stockProductId) {
-                $query->whereHas('details', function ($q) use ($stockProductId) {
-                    $q->where('product_id', $stockProductId);
-                });
                 if ($stockAreaIds->isNotEmpty()) {
                     $query->whereIn('area_id', $stockAreaIds);
                 }
@@ -274,9 +271,6 @@ class DeliveryCrudController extends CrudController
                     ->whereNotIn('status', ['entregada_totalmente', 'archivada'])
                     ->when($stockAreaIds->isNotEmpty(), function ($q) use ($stockAreaIds) {
                         $q->whereIn('area_id', $stockAreaIds);
-                    })
-                    ->whereHas('details', function ($q) use ($stockProductId) {
-                        $q->where('product_id', $stockProductId);
                     })
                     ->orderByDesc('id')
                     ->value('id')
@@ -338,6 +332,7 @@ class DeliveryCrudController extends CrudController
         ]);
         
         $productsFormUrl = json_encode(route('delivery.products-form'));
+        $stockProductQuery = $stockProductId ? '&product_id='.(int) $stockProductId : '';
         // Script para mostrar/ocultar campos y cargar cantidades al elegir la solicitud general
         CRUD::addField([
             'name' => 'request_type_script',
@@ -359,11 +354,11 @@ class DeliveryCrudController extends CrudController
                         return;
                     }
                     if (!generalRequestId) {
-                        slot.innerHTML = "<div class=\"alert alert-secondary mb-0\">Elegí una solicitud general para indicar las cantidades a entregar.</div>";
+                        slot.innerHTML = "<div class=\"alert alert-secondary mb-0\">Elegí una solicitud general para agregar los productos a entregar.</div>";
                         return;
                     }
                     slot.innerHTML = "<div class=\"alert alert-info mb-0\">Cargando productos...</div>";
-                    fetch(productsUrl + "?general_request_id=" + encodeURIComponent(generalRequestId), {
+                    fetch(productsUrl + "?general_request_id=" + encodeURIComponent(generalRequestId) + "'.($stockProductQuery).'", {
                         headers: { "X-Requested-With": "XMLHttpRequest", "Accept": "text/html" },
                         credentials: "same-origin"
                     }).then(function(response) {
@@ -373,6 +368,11 @@ class DeliveryCrudController extends CrudController
                         return response.text();
                     }).then(function(html) {
                         slot.innerHTML = html;
+                        slot.querySelectorAll("script").forEach(function(oldScript) {
+                            const newScript = document.createElement("script");
+                            newScript.textContent = oldScript.textContent;
+                            oldScript.replaceWith(newScript);
+                        });
                         const box = document.getElementById("delivery-products-container");
                         const receivedBy = box ? box.getAttribute("data-received-by") : "";
                         const receivedSelect = document.querySelector("select[name=\\"received_by\\"]");
@@ -381,6 +381,9 @@ class DeliveryCrudController extends CrudController
                             if (window.jQuery) {
                                 window.jQuery(receivedSelect).trigger("change");
                             }
+                        }
+                        if (typeof window.initGeneralDeliveryProductPicker === "function") {
+                            window.initGeneralDeliveryProductPicker();
                         }
                     }).catch(function() {
                         slot.innerHTML = "<div class=\"alert alert-danger mb-0\">No se pudieron cargar los productos de la solicitud.</div>";
@@ -525,7 +528,7 @@ class DeliveryCrudController extends CrudController
         }
 
         $generalRequestId = request()->query('general_request_id');
-        $generalRequest = \App\Models\GeneralRequest::with(['details.product', 'area'])->find($generalRequestId);
+        $generalRequest = \App\Models\GeneralRequest::with(['details.product', 'area', 'deliveries.details.product'])->find($generalRequestId);
         if (! $generalRequest) {
             return response('<div class="alert alert-warning mb-0">Seleccioná una solicitud general.</div>', 404);
         }
@@ -543,6 +546,33 @@ class DeliveryCrudController extends CrudController
         }
 
         return response($this->getDeliveryProductsHtml($generalRequest));
+    }
+
+    /**
+     * Stock disponible del producto en el depósito del área de la solicitud.
+     */
+    private function stockAvailableForGeneralRequest(\App\Models\GeneralRequest $generalRequest, int $productId): int
+    {
+        $location = null;
+        if ($generalRequest->area) {
+            $areaLocationMap = [
+                'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
+                'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
+                'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
+            ];
+            $areaName = $generalRequest->area->name;
+            $locationName = $areaLocationMap[$areaName] ?? $areaName;
+            $location = \App\Models\Location::where('name', $locationName)->first();
+        }
+
+        $query = \App\Models\StockLevel::where('product_id', $productId);
+        if ($location) {
+            $query->where('location_id', $location->id);
+        }
+
+        return (int) $query->sum('quantity');
     }
 
     /**
@@ -595,284 +625,259 @@ class DeliveryCrudController extends CrudController
         return $html;
     }
     
+    private function deliveryProductsHaveQuantity($deliveryProducts): bool
+    {
+        if (! is_array($deliveryProducts)) {
+            return false;
+        }
+
+        foreach ($deliveryProducts as $productData) {
+            if ((int) ($productData['quantity'] ?? 0) > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Generate HTML for delivery products selection
      */
     private function getDeliveryProductsHtml($generalRequest)
     {
-        $generalRequest->load('details.product');
-        $receivedById = (int) $generalRequest->solicitingUserId();
-        $productsHtml = '<div id="delivery-products-container" data-received-by="'.$receivedById.'">';
-        $productsHtml .= '<div class="alert alert-info">';
-        $productsHtml .= '<i class="la la-info-circle"></i> <strong>Nota:</strong> Puedes entregar cantidades parciales. La cantidad máxima disponible se calcula considerando lo ya entregado.';
-        $productsHtml .= '</div>';
-        $productsHtml .= '<table class="table table-bordered">';
-        $productsHtml .= '<thead style="background-color: #871f1f; color: white;">';
-        $productsHtml .= '<tr>';
-        $productsHtml .= '<th>Producto</th>';
-        $productsHtml .= '<th class="text-center">Solicitado</th>';
-        $productsHtml .= '<th class="text-center">Ya Entregado</th>';
-        $productsHtml .= '<th class="text-center">Pendiente</th>';
-        $productsHtml .= '<th class="text-center">Stock Disponible</th>';
-        $productsHtml .= '<th class="text-center">Cantidad a Entregar</th>';
-        $productsHtml .= '<th>Observaciones</th>';
-        $productsHtml .= '</tr>';
-        $productsHtml .= '</thead>';
-        $productsHtml .= '<tbody>';
-        
-        foreach ($generalRequest->details as $detail) {
-            if (!$detail->product) continue;
-            
-            $requestedQty = $detail->requested_quantity ?? 0;
-            $deliveredQty = $detail->delivered_quantity ?? 0;
-            $pendingQty = max(0, $requestedQty - $deliveredQty);
-            
-            // Calcular stock disponible solo de la ubicación del área de la solicitud
-            $stockAvailable = 0;
-            if ($detail->product_id) {
-                try {
-                    // Obtener la ubicación correspondiente al área de la solicitud
-                    $location = null;
-                    if ($generalRequest->area) {
-                        // Mapeo entre nombres de áreas y nombres de ubicaciones
-                        $areaLocationMap = [
-                            'Informática' => 'Informática',
-                            'Mantenimiento' => 'Mantenimiento',
-                            'Salud' => 'Insumos de Salud',
-                            'Insumos Generales' => 'Insumos Generales',
-                        ];
-                        
-                        $areaName = $generalRequest->area->name;
-                        $locationName = $areaLocationMap[$areaName] ?? $areaName;
-                        $location = \App\Models\Location::where('name', $locationName)->first();
-                    }
-                    
-                    if ($location) {
-                        // Stock solo de la ubicación del área
-                        $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)
-                            ->where('location_id', $location->id)
-                            ->sum('quantity');
-                    } else {
-                        // Si no hay ubicación, sumar todas (comportamiento anterior)
-                        $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)->sum('quantity');
-                    }
-                } catch (\Exception $e) {
-                    $stockAvailable = 0;
-                }
-            }
-            
-            // La cantidad máxima a entregar es el mínimo entre lo pendiente y el stock disponible
-            $maxToDeliver = min($pendingQty, $stockAvailable);
-            
-            $productsHtml .= '<tr>';
-            $productsHtml .= '<td>';
-            $productsHtml .= '<strong>' . e($detail->product->name) . '</strong>';
-            if ($detail->product->unit_measurement) {
-                $productsHtml .= '<br><small class="text-muted">(' . e($detail->product->unit_measurement) . ')</small>';
-            }
-            $productsHtml .= '</td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-primary">' . number_format($requestedQty) . '</span></td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-' . ($deliveredQty > 0 ? 'success' : 'secondary') . '">' . number_format($deliveredQty) . '</span></td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-warning">' . number_format($pendingQty) . '</span></td>';
-            
-            // Mostrar stock disponible con color según disponibilidad
-            $stockBadgeColor = 'secondary';
-            $stockBadgeText = 'Sin stock';
-            if ($stockAvailable > 0) {
-                if ($stockAvailable >= $pendingQty) {
-                    $stockBadgeColor = 'success';
-                    $stockBadgeText = number_format($stockAvailable);
-                } else {
-                    $stockBadgeColor = 'warning';
-                    $stockBadgeText = number_format($stockAvailable) . ' (insuficiente)';
-                }
-            }
-            $productsHtml .= '<td class="text-center">';
-            $productsHtml .= '<span class="badge bg-' . $stockBadgeColor . '" title="Stock total disponible: ' . number_format($stockAvailable) . '">';
-            $productsHtml .= $stockBadgeText;
-            $productsHtml .= '</span>';
-            $productsHtml .= '</td>';
-            
-            $productsHtml .= '<td class="text-center">';
-            $productsHtml .= '<input type="number" ';
-            $productsHtml .= 'name="delivery_products[' . $detail->product_id . '][quantity]" ';
-            $productsHtml .= 'class="form-control delivery-quantity" ';
-            $productsHtml .= 'min="0" ';
-            $productsHtml .= 'max="' . $maxToDeliver . '" ';
-            $productsHtml .= 'value="0" ';
-            $productsHtml .= 'data-product-id="' . $detail->product_id . '" ';
-            $productsHtml .= 'data-pending="' . $pendingQty . '" ';
-            $productsHtml .= 'data-stock="' . $stockAvailable . '" ';
-            $productsHtml .= 'style="width: 100px; margin: 0 auto;">';
-            if ($stockAvailable < $pendingQty) {
-                $productsHtml .= '<small class="text-warning d-block mt-1">Máx: ' . number_format($maxToDeliver) . '</small>';
-            }
-            $productsHtml .= '</td>';
-            $productsHtml .= '<td>';
-            $productsHtml .= '<input type="text" ';
-            $productsHtml .= 'name="delivery_products[' . $detail->product_id . '][observations]" ';
-            $productsHtml .= 'class="form-control" ';
-            $productsHtml .= 'placeholder="Observaciones (opcional)">';
-            $productsHtml .= '</td>';
-            $productsHtml .= '</tr>';
-        }
-        
-        $productsHtml .= '</tbody>';
-        $productsHtml .= '</table>';
-        $productsHtml .= '</div>';
-        
-        return $productsHtml;
+        return $this->buildGeneralRequestDeliveryProductsHtml($generalRequest);
     }
-    
+
     /**
      * Generate HTML for delivery products selection (for edit)
      */
     private function getDeliveryProductsHtmlForEdit($generalRequest, $delivery)
     {
-        $generalRequest->load('details.product');
+        $current = [];
         $delivery->load('details');
-        
-        // Crear un mapa de cantidades ya entregadas en esta entrega
-        $currentDeliveryQuantities = [];
-        $currentDeliveryObservations = [];
         foreach ($delivery->details as $detail) {
-            $currentDeliveryQuantities[$detail->product_id] = $detail->delivered_quantity;
-            $currentDeliveryObservations[$detail->product_id] = $detail->observations;
+            $current[(int) $detail->product_id] = [
+                'quantity' => (int) $detail->delivered_quantity,
+                'observations' => (string) ($detail->observations ?? ''),
+                'name' => $detail->product->name ?? null,
+            ];
         }
-        
-        $productsHtml = '<div id="delivery-products-container">';
-        $productsHtml .= '<div class="alert alert-info">';
-        $productsHtml .= '<i class="la la-info-circle"></i> <strong>Nota:</strong> Puedes entregar cantidades parciales. La cantidad máxima disponible se calcula considerando lo ya entregado.';
-        $productsHtml .= '</div>';
-        $productsHtml .= '<table class="table table-bordered">';
-        $productsHtml .= '<thead style="background-color: #871f1f; color: white;">';
-        $productsHtml .= '<tr>';
-        $productsHtml .= '<th>Producto</th>';
-        $productsHtml .= '<th class="text-center">Solicitado</th>';
-        $productsHtml .= '<th class="text-center">Ya Entregado (otras entregas)</th>';
-        $productsHtml .= '<th class="text-center">Pendiente</th>';
-        $productsHtml .= '<th class="text-center">Stock Disponible</th>';
-        $productsHtml .= '<th class="text-center">Cantidad a Entregar</th>';
-        $productsHtml .= '<th>Observaciones</th>';
-        $productsHtml .= '</tr>';
-        $productsHtml .= '</thead>';
-        $productsHtml .= '<tbody>';
-        
-        foreach ($generalRequest->details as $detail) {
-            if (!$detail->product) continue;
-            
-            $requestedQty = $detail->requested_quantity ?? 0;
-            // Calcular lo ya entregado excluyendo esta entrega
-            $deliveredQty = $detail->delivered_quantity ?? 0;
-            $currentQty = $currentDeliveryQuantities[$detail->product_id] ?? 0;
-            $deliveredQtyWithoutCurrent = max(0, $deliveredQty - $currentQty);
-            $pendingQty = max(0, $requestedQty - $deliveredQtyWithoutCurrent);
-            
-            // Calcular stock disponible solo de la ubicación del área de la solicitud
-            $stockAvailable = 0;
-            if ($detail->product_id) {
-                try {
-                    // Obtener la ubicación correspondiente al área de la solicitud
-                    $location = null;
-                    if ($generalRequest->area) {
-                        // Mapeo entre nombres de áreas y nombres de ubicaciones
-                        $areaLocationMap = [
-                            'Informática' => 'Informática',
-                            'Mantenimiento' => 'Mantenimiento',
-                            'Salud' => 'Insumos de Salud',
-                            'Insumos Generales' => 'Insumos Generales',
-                        ];
-                        
-                        $areaName = $generalRequest->area->name;
-                        $locationName = $areaLocationMap[$areaName] ?? $areaName;
-                        $location = \App\Models\Location::where('name', $locationName)->first();
-                    }
-                    
-                    if ($location) {
-                        // Stock solo de la ubicación del área
-                        $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)
-                            ->where('location_id', $location->id)
-                            ->sum('quantity');
-                    } else {
-                        // Si no hay ubicación, sumar todas (comportamiento anterior)
-                        $stockAvailable = (int) \App\Models\StockLevel::where('product_id', $detail->product_id)->sum('quantity');
-                    }
-                } catch (\Exception $e) {
-                    $stockAvailable = 0;
-                }
-            }
-            
-            // La cantidad máxima a entregar es el mínimo entre lo pendiente y el stock disponible
-            $maxToDeliver = min($pendingQty, $stockAvailable);
-            
-            $productsHtml .= '<tr>';
-            $productsHtml .= '<td>';
-            $productsHtml .= '<strong>' . e($detail->product->name) . '</strong>';
-            if ($detail->product->unit_measurement) {
-                $productsHtml .= '<br><small class="text-muted">(' . e($detail->product->unit_measurement) . ')</small>';
-            }
-            $productsHtml .= '</td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-primary">' . number_format($requestedQty) . '</span></td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-' . ($deliveredQtyWithoutCurrent > 0 ? 'success' : 'secondary') . '">' . number_format($deliveredQtyWithoutCurrent) . '</span></td>';
-            $productsHtml .= '<td class="text-center"><span class="badge bg-warning">' . number_format($pendingQty) . '</span></td>';
-            
-            // Mostrar stock disponible con color según disponibilidad
-            $stockBadgeColor = 'secondary';
-            $stockBadgeText = 'Sin stock';
-            if ($stockAvailable > 0) {
-                if ($stockAvailable >= $pendingQty) {
-                    $stockBadgeColor = 'success';
-                    $stockBadgeText = number_format($stockAvailable);
-                } else {
-                    $stockBadgeColor = 'warning';
-                    $stockBadgeText = number_format($stockAvailable) . ' (insuficiente)';
-                }
-            }
-            $productsHtml .= '<td class="text-center">';
-            $productsHtml .= '<span class="badge bg-' . $stockBadgeColor . '" title="Stock total disponible: ' . number_format($stockAvailable) . '">';
-            $productsHtml .= $stockBadgeText;
-            $productsHtml .= '</span>';
-            $productsHtml .= '</td>';
-            
-            $productsHtml .= '<td class="text-center">';
-            $productsHtml .= '<input type="number" ';
-            $productsHtml .= 'name="delivery_products[' . $detail->product_id . '][quantity]" ';
-            $productsHtml .= 'class="form-control delivery-quantity" ';
-            $productsHtml .= 'min="0" ';
-            $productsHtml .= 'max="' . $maxToDeliver . '" ';
-            $productsHtml .= 'value="' . $currentQty . '" ';
-            $productsHtml .= 'data-product-id="' . $detail->product_id . '" ';
-            $productsHtml .= 'data-pending="' . $pendingQty . '" ';
-            $productsHtml .= 'data-stock="' . $stockAvailable . '" ';
-            $productsHtml .= 'style="width: 100px; margin: 0 auto;">';
-            if ($stockAvailable < $pendingQty) {
-                $productsHtml .= '<small class="text-warning d-block mt-1">Máx: ' . number_format($maxToDeliver) . '</small>';
-            }
-            $productsHtml .= '</td>';
-            $productsHtml .= '<td>';
-            $currentObs = $currentDeliveryObservations[$detail->product_id] ?? '';
-            $productsHtml .= '<input type="text" ';
-            $productsHtml .= 'name="delivery_products[' . $detail->product_id . '][observations]" ';
-            $productsHtml .= 'class="form-control" ';
-            $productsHtml .= 'value="' . e($currentObs) . '" ';
-            $productsHtml .= 'placeholder="Observaciones (opcional)">';
-            $productsHtml .= '</td>';
-            $productsHtml .= '</tr>';
+        $delivery->loadMissing('details.product');
+        foreach ($delivery->details as $detail) {
+            $current[(int) $detail->product_id]['name'] = $detail->product->name ?? ('Producto #'.$detail->product_id);
+            $current[(int) $detail->product_id]['unit'] = $detail->product->unit_measurement ?? '';
         }
-        
-        $productsHtml .= '</tbody>';
-        $productsHtml .= '</table>';
-        $productsHtml .= '</div>';
-        
-        return $productsHtml;
+
+        return $this->buildGeneralRequestDeliveryProductsHtml($generalRequest, $current, (int) $delivery->id);
     }
 
     /**
-     * Define what happens when the Update operation is loaded.
-     * 
-     * @see https://backpackforlaravel.com/docs/crud-operation-update
-     * @return void
+     * Entrega desde solicitud general: se agregan productos a mano.
+     *
+     * @param  array<int, array<string, mixed>>  $currentDelivery
      */
+    private function buildGeneralRequestDeliveryProductsHtml($generalRequest, array $currentDelivery = [], ?int $excludeDeliveryId = null): string
+    {
+        $generalRequest->loadMissing(['area', 'deliveries.details.product', 'details.product']);
+        $receivedById = (int) $generalRequest->solicitingUserId();
+        $areaId = (int) ($generalRequest->area_id ?? 0);
+        $prefillProductId = (int) request()->query('product_id', 0);
+
+        $alreadyDelivered = [];
+        foreach ($generalRequest->deliveries as $delivery) {
+            if ($excludeDeliveryId && (int) $delivery->id === $excludeDeliveryId) {
+                continue;
+            }
+            foreach ($delivery->details as $deliveryDetail) {
+                $productId = (int) $deliveryDetail->product_id;
+                if (! isset($alreadyDelivered[$productId])) {
+                    $alreadyDelivered[$productId] = [
+                        'name' => $deliveryDetail->product->name ?? ('Producto #'.$productId),
+                        'quantity' => 0,
+                    ];
+                }
+                $alreadyDelivered[$productId]['quantity'] += (int) ($deliveryDetail->delivered_quantity ?? 0);
+            }
+        }
+
+        $productsUrl = backpack_url('api/productos').($areaId ? '?area_id='.$areaId : '');
+        $currentJson = json_encode(array_values(array_map(function ($productId, $row) use ($generalRequest) {
+            return [
+                'product_id' => (int) $productId,
+                'name' => $row['name'] ?? ('Producto #'.$productId),
+                'unit' => $row['unit'] ?? '',
+                'quantity' => (int) ($row['quantity'] ?? 0),
+                'observations' => (string) ($row['observations'] ?? ''),
+                'stock' => $this->stockAvailableForGeneralRequest($generalRequest, (int) $productId),
+            ];
+        }, array_keys($currentDelivery), $currentDelivery)));
+
+        $html = '<div id="delivery-products-container" data-received-by="'.$receivedById.'" data-area-id="'.$areaId.'">';
+        $html .= '<div class="alert alert-info">';
+        $html .= '<i class="la la-info-circle"></i> <strong>Detalle de lo solicitado:</strong><div class="mt-1">'.nl2br(e($generalRequest->description ?? '')).'</div>';
+        $html .= '<div class="mt-2">Agregá los productos a entregar. La cantidad no puede superar el stock disponible.</div>';
+        $html .= '</div>';
+
+        if ($alreadyDelivered !== []) {
+            $html .= '<div class="mb-3"><strong>Ya entregado en esta solicitud:</strong><ul class="mb-0">';
+            foreach ($alreadyDelivered as $row) {
+                $html .= '<li>'.e($row['name']).': '.number_format($row['quantity']).'</li>';
+            }
+            $html .= '</ul></div>';
+        }
+
+        $html .= '<div class="row mb-3">';
+        $html .= '<div class="col-md-5"><label class="form-label">Producto</label><select id="delivery-product-select" class="form-control"><option value="">Seleccionar un producto...</option></select></div>';
+        $html .= '<div class="col-md-2"><label class="form-label">Cantidad</label><input type="number" id="delivery-product-quantity" class="form-control" min="1" value="1"></div>';
+        $html .= '<div class="col-md-2"><label class="form-label">Stock</label><div id="delivery-product-stock" class="form-control-plaintext"><span class="badge bg-secondary">Elegí un producto</span></div></div>';
+        $html .= '<div class="col-md-3"><label class="form-label">&nbsp;</label><button type="button" id="delivery-add-product-btn" class="btn btn-primary w-100"><i class="la la-plus"></i> Agregar producto</button></div>';
+        $html .= '</div>';
+        $html .= '<div class="table-responsive"><table class="table table-bordered" id="delivery-selected-products-table">';
+        $html .= '<thead style="background-color: #871f1f; color: white;"><tr><th>Producto</th><th class="text-center">Stock</th><th class="text-center">Cantidad a entregar</th><th>Observaciones</th><th></th></tr></thead>';
+        $html .= '<tbody id="delivery-selected-products-body"><tr class="delivery-empty-row"><td colspan="5" class="text-muted">Todavía no agregaste productos.</td></tr></tbody>';
+        $html .= '</table></div></div>';
+
+        $html .= '<script>
+        window.initGeneralDeliveryProductPicker = function() {
+            const select = document.getElementById("delivery-product-select");
+            const qtyInput = document.getElementById("delivery-product-quantity");
+            const stockInfo = document.getElementById("delivery-product-stock");
+            const addBtn = document.getElementById("delivery-add-product-btn");
+            const tbody = document.getElementById("delivery-selected-products-body");
+            if (!select || !addBtn || !tbody || select.dataset.ready === "1") {
+                return;
+            }
+            select.dataset.ready = "1";
+            const currentDelivery = '.$currentJson.';
+            const prefillProductId = '.(int) $prefillProductId.';
+            const productsUrl = '.json_encode($productsUrl).';
+
+            function selectedStock() {
+                const option = select.options[select.selectedIndex];
+                return option ? parseInt(option.getAttribute("data-stock") || "0", 10) : 0;
+            }
+
+            function refreshStockInfo() {
+                if (!select.value) {
+                    stockInfo.innerHTML = "<span class=\\"badge bg-secondary\\">Elegí un producto</span>";
+                    return;
+                }
+                const stock = selectedStock();
+                stockInfo.innerHTML = stock > 0
+                    ? "<span class=\\"badge bg-success\\">" + stock + "</span>"
+                    : "<span class=\\"badge bg-danger\\">Sin stock</span>";
+            }
+
+            function refreshEmptyRow() {
+                const rows = tbody.querySelectorAll("tr[data-product-id]");
+                let empty = tbody.querySelector(".delivery-empty-row");
+                if (rows.length === 0) {
+                    if (!empty) {
+                        empty = document.createElement("tr");
+                        empty.className = "delivery-empty-row";
+                        empty.innerHTML = "<td colspan=\\"5\\" class=\\"text-muted\\">Todavía no agregaste productos.</td>";
+                        tbody.appendChild(empty);
+                    }
+                } else if (empty) {
+                    empty.remove();
+                }
+            }
+
+            function addProductRow(product) {
+                if (!product || !product.product_id) {
+                    return;
+                }
+                if (tbody.querySelector("tr[data-product-id=\\"" + product.product_id + "\\"]")) {
+                    return;
+                }
+                const stock = parseInt(product.stock || 0, 10);
+                const quantity = Math.max(1, parseInt(product.quantity || 1, 10));
+                const maxQty = Math.max(stock, quantity);
+                const tr = document.createElement("tr");
+                tr.setAttribute("data-product-id", product.product_id);
+                tr.innerHTML = "<td><strong>" + (product.name || ("Producto #" + product.product_id)) + "</strong>"
+                    + (product.unit ? "<br><small class=\\"text-muted\\">(" + product.unit + ")</small>" : "")
+                    + "</td>"
+                    + "<td class=\\"text-center\\"><span class=\\"badge bg-" + (stock > 0 ? "success" : "danger") + "\\">" + stock + "</span></td>"
+                    + "<td class=\\"text-center\\"><input type=\\"number\\" class=\\"form-control\\" min=\\"1\\" max=\\"" + maxQty + "\\" name=\\"delivery_products[" + product.product_id + "][quantity]\\" value=\\"" + quantity + "\\" style=\\"width:100px;margin:0 auto;\\"></td>"
+                    + "<td><input type=\\"text\\" class=\\"form-control\\" name=\\"delivery_products[" + product.product_id + "][observations]\\" value=\\"" + (product.observations || "").replace(/"/g, "&quot;") + "\\" placeholder=\\"Observaciones (opcional)\\"></td>"
+                    + "<td class=\\"text-center\\"><button type=\\"button\\" class=\\"btn btn-sm btn-outline-danger delivery-remove-product\\">Quitar</button></td>";
+                tbody.appendChild(tr);
+                refreshEmptyRow();
+            }
+
+            fetch(productsUrl, { headers: { "Accept": "application/json" }, credentials: "same-origin" })
+                .then(function(response) { return response.json(); })
+                .then(function(products) {
+                    (products || []).forEach(function(product) {
+                        const option = document.createElement("option");
+                        option.value = product.id;
+                        option.textContent = product.name + (product.unit_measurement ? " (" + product.unit_measurement + ")" : "");
+                        option.setAttribute("data-stock", product.stock_total || 0);
+                        option.setAttribute("data-unit", product.unit_measurement || "");
+                        option.setAttribute("data-name", product.name || "");
+                        select.appendChild(option);
+                    });
+                    (currentDelivery || []).forEach(addProductRow);
+                    if (prefillProductId) {
+                        const prefill = (products || []).find(function(product) { return parseInt(product.id, 10) === prefillProductId; });
+                        if (prefill) {
+                            addProductRow({
+                                product_id: prefill.id,
+                                name: prefill.name,
+                                unit: prefill.unit_measurement || "",
+                                quantity: 1,
+                                observations: "",
+                                stock: prefill.stock_total || 0
+                            });
+                        }
+                    }
+                    refreshStockInfo();
+                });
+
+            select.addEventListener("change", refreshStockInfo);
+            addBtn.addEventListener("click", function() {
+                if (!select.value) {
+                    return;
+                }
+                const option = select.options[select.selectedIndex];
+                const stock = selectedStock();
+                const quantity = parseInt(qtyInput.value || "1", 10);
+                if (stock <= 0) {
+                    alert("Ese producto no tiene stock disponible.");
+                    return;
+                }
+                if (quantity > stock) {
+                    alert("La cantidad no puede superar el stock disponible (" + stock + ").");
+                    return;
+                }
+                addProductRow({
+                    product_id: select.value,
+                    name: option.getAttribute("data-name") || option.textContent,
+                    unit: option.getAttribute("data-unit") || "",
+                    quantity: quantity,
+                    observations: "",
+                    stock: stock
+                });
+            });
+            tbody.addEventListener("click", function(event) {
+                const btn = event.target.closest(".delivery-remove-product");
+                if (!btn) {
+                    return;
+                }
+                const row = btn.closest("tr");
+                if (row) {
+                    row.remove();
+                    refreshEmptyRow();
+                }
+            });
+        };
+        window.initGeneralDeliveryProductPicker();
+        </script>';
+
+        return $html;
+    }
+
     protected function setupUpdateOperation()
     {
         // Si el usuario tiene rol role_personal, no puede editar entregas
@@ -898,7 +903,7 @@ class DeliveryCrudController extends CrudController
         $entryId = $this->crud->getCurrentEntryId();
         if ($entryId) {
             // Cargar el modelo explícitamente
-            $entry = \App\Models\Delivery::with('generalRequest.details.product', 'details')->find($entryId);
+            $entry = \App\Models\Delivery::with('generalRequest.details.product', 'generalRequest.deliveries.details.product', 'details.product')->find($entryId);
             if ($entry) {
                 if ($entry->general_request_id) {
                     $generalRequestId = $entry->general_request_id;
@@ -1029,6 +1034,11 @@ class DeliveryCrudController extends CrudController
         
         // Obtener productos a entregar
         $deliveryProducts = $request->input('delivery_products', []);
+        if (! empty($dataToSave['general_request_id']) && ! $this->deliveryProductsHaveQuantity($deliveryProducts)) {
+            \Alert::error('Agregá al menos un producto para registrar la entrega.')->flash();
+
+            return redirect()->back()->withInput();
+        }
         
         \Log::info('Delivery store: Iniciando creación de entrega', [
             'deliveryProducts' => $deliveryProducts,
@@ -1109,9 +1119,10 @@ class DeliveryCrudController extends CrudController
                             if ($generalRequest && $generalRequest->area) {
                                 // Mapeo entre nombres de áreas y nombres de ubicaciones
                                 $areaLocationMap = [
-                                    'Informática' => 'Informática',
+                                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
                                     'Mantenimiento' => 'Mantenimiento',
                                     'Salud' => 'Insumos de Salud',
+                                    'Insumos de Salud' => 'Insumos de Salud',
                                     'Insumos Generales' => 'Insumos Generales',
                                 ];
                                 
@@ -1144,6 +1155,15 @@ class DeliveryCrudController extends CrudController
                         if ($quantity > $maxToDeliver) {
                             \Alert::warning("La cantidad a entregar excede lo disponible. Máximo: {$maxToDeliver} (Pendiente: {$pendingQty}, Stock: {$stockAvailable})")->flash();
                             $quantity = max(0, $maxToDeliver);
+                        }
+                    } else {
+                        $generalRequest = \App\Models\GeneralRequest::with('area')->find($delivery->general_request_id);
+                        $stockAvailable = $generalRequest
+                            ? $this->stockAvailableForGeneralRequest($generalRequest, (int) $productId)
+                            : (int) \App\Models\StockLevel::where('product_id', $productId)->sum('quantity');
+                        if ($quantity > $stockAvailable) {
+                            \Alert::warning("La cantidad a entregar excede el stock disponible. Máximo: {$stockAvailable}")->flash();
+                            $quantity = max(0, $stockAvailable);
                         }
                     }
                 } elseif ($delivery->purchase_request_id) {
@@ -1295,14 +1315,21 @@ class DeliveryCrudController extends CrudController
             return;
         }
         
-        if ($hasDetails && $hasAnyDelivery) {
-            if ($allDelivered) {
+        if (! $hasDetails) {
+            $hasAnyDelivery = $generalRequest->deliveries->contains(function ($delivery) {
+                return $delivery->details && $delivery->details->contains(function ($detail) {
+                    return (int) ($detail->delivered_quantity ?? 0) > 0;
+                });
+            });
+        }
+
+        if ($hasAnyDelivery) {
+            if ($hasDetails && $allDelivered) {
                 // Todos los productos están completamente entregados
                 $generalRequest->status = 'entregada_totalmente';
                 $generalRequest->save();
             } else {
-                // Algunos productos están entregados pero no todos están completos
-                // Incluso si fue convertida a compra, si hay entregas parciales, el status debe ser "entregada_parcialmente"
+                // Sin líneas de producto en la solicitud general, la entrega queda abierta como parcial.
                 $generalRequest->status = 'entregada_parcialmente';
                 $generalRequest->save();
             }
@@ -1372,9 +1399,10 @@ class DeliveryCrudController extends CrudController
         
         // Mapeo entre nombres de áreas y nombres de ubicaciones
         $areaLocationMap = [
-            'Informática' => 'Informática',
+            'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
             'Mantenimiento' => 'Mantenimiento',
             'Salud' => 'Insumos de Salud',
+            'Insumos de Salud' => 'Insumos de Salud',
             'Insumos Generales' => 'Insumos Generales',
         ];
         
@@ -1619,6 +1647,13 @@ class DeliveryCrudController extends CrudController
         
         // Obtener productos a entregar
         $deliveryProducts = $request->input('delivery_products', []);
+        if ($itemGeneralRequestId = ($this->crud->getCurrentEntry()->general_request_id ?? null)) {
+            if (! $this->deliveryProductsHaveQuantity($deliveryProducts)) {
+                \Alert::error('Agregá al menos un producto para registrar la entrega.')->flash();
+
+                return redirect()->back()->withInput();
+            }
+        }
         
         // Update item in the db
         $item = $this->crud->update($this->crud->getCurrentEntryId(), $dataToSave);
@@ -1965,7 +2000,7 @@ class DeliveryCrudController extends CrudController
     private function stockForAreaName(?string $areaName, int $productId): int
     {
         $map = [
-            'Informática' => 'Informática',
+            'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
             'Mantenimiento' => 'Mantenimiento',
             'Salud' => 'Insumos de Salud',
             'Insumos de Salud' => 'Insumos de Salud',

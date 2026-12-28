@@ -684,10 +684,11 @@ class ApplicationCrudController extends CrudController
             if ($area) {
                 // Mapeo entre nombres de áreas y nombres de ubicaciones
                 $areaLocationMap = [
-                    'Informática' => 'Informática',
-                    'Mantenimiento' => 'Mantenimiento',
-                    'Salud' => 'Insumos de Salud',
-                    'Insumos Generales' => 'Insumos Generales',
+                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
+                    'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
+                    'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                    'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
+                    'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
                 ];
                 
                 $areaName = $area->name;
