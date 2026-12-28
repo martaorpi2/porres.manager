@@ -12,7 +12,7 @@ return new class extends Migration
         $warehouses = [
             Location::WAREHOUSE_GENERAL => 'Depósito de material de oficina y limpieza',
             Location::WAREHOUSE_HEALTH => 'Depósito de material médico y reactivos',
-            Location::WAREHOUSE_MAINTENANCE => 'Depósito de herramientas y repuestos',
+            Location::WAREHOUSE_IT => 'Depósito de equipos informáticos',
         ];
 
         foreach ($warehouses as $name => $description) {

@@ -555,15 +555,7 @@ class DeliveryCrudController extends CrudController
     {
         $location = null;
         if ($generalRequest->area) {
-            $areaLocationMap = [
-                'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
-                'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
-            ];
-            $areaName = $generalRequest->area->name;
-            $locationName = $areaLocationMap[$areaName] ?? $areaName;
+            $locationName = \App\Models\Location::locationNameForArea($generalRequest->area->name);
             $location = \App\Models\Location::where('name', $locationName)->first();
         }
 
@@ -1117,17 +1109,7 @@ class DeliveryCrudController extends CrudController
                         if ($delivery->general_request_id) {
                             $generalRequest = \App\Models\GeneralRequest::with('area')->find($delivery->general_request_id);
                             if ($generalRequest && $generalRequest->area) {
-                                // Mapeo entre nombres de áreas y nombres de ubicaciones
-                                $areaLocationMap = [
-                                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                                    'Mantenimiento' => 'Mantenimiento',
-                                    'Salud' => 'Insumos de Salud',
-                                    'Insumos de Salud' => 'Insumos de Salud',
-                                    'Insumos Generales' => 'Insumos Generales',
-                                ];
-                                
-                                $areaName = $generalRequest->area->name;
-                                $locationName = $areaLocationMap[$areaName] ?? $areaName;
+                                $locationName = \App\Models\Location::locationNameForArea($generalRequest->area->name);
                                 $location = \App\Models\Location::where('name', $locationName)->first();
                                 
                                 if ($location) {
@@ -1397,17 +1379,7 @@ class DeliveryCrudController extends CrudController
             return null;
         }
         
-        // Mapeo entre nombres de áreas y nombres de ubicaciones
-        $areaLocationMap = [
-            'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-            'Mantenimiento' => 'Mantenimiento',
-            'Salud' => 'Insumos de Salud',
-            'Insumos de Salud' => 'Insumos de Salud',
-            'Insumos Generales' => 'Insumos Generales',
-        ];
-        
-        $areaName = $generalRequest->area->name;
-        $locationName = $areaLocationMap[$areaName] ?? $areaName;
+        $locationName = \App\Models\Location::locationNameForArea($generalRequest->area->name);
         
         // Buscar la ubicación usando el mapeo
         $location = \App\Models\Location::where('name', $locationName)->first();
@@ -1999,14 +1971,7 @@ class DeliveryCrudController extends CrudController
 
     private function stockForAreaName(?string $areaName, int $productId): int
     {
-        $map = [
-            'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-            'Mantenimiento' => 'Mantenimiento',
-            'Salud' => 'Insumos de Salud',
-            'Insumos de Salud' => 'Insumos de Salud',
-            'Insumos Generales' => 'Insumos Generales',
-        ];
-        $locationName = $areaName ? ($map[$areaName] ?? $areaName) : null;
+        $locationName = $areaName ? \App\Models\Location::locationNameForArea($areaName) : null;
         $query = \App\Models\StockLevel::query()->where('product_id', $productId);
         if ($locationName) {
             $locationId = \App\Models\Location::query()->where('name', $locationName)->value('id');

@@ -22,11 +22,11 @@ class PettyCashAndWarehousePagesTest extends TestCase
             'length' => 10,
         ]);
         $list->assertOk();
-        $rows = json_encode($list->json('data'));
+        $rows = json_encode($list->json('data'), JSON_UNESCAPED_UNICODE);
         $this->assertStringContainsString('Insumos Generales', $rows);
         $this->assertStringContainsString('Insumos de Salud', $rows);
-        $this->assertStringContainsString('Mantenimiento', $rows);
-        $this->assertStringNotContainsString('Informática', $rows);
+        $this->assertStringContainsString('Informática', $rows);
+        $this->assertStringNotContainsString('Mantenimiento', $rows);
     }
 
     public function test_stock_list_filter_shows_only_the_three_warehouses(): void
@@ -35,8 +35,8 @@ class PettyCashAndWarehousePagesTest extends TestCase
         $page->assertOk();
         $page->assertSee('Insumos Generales');
         $page->assertSee('Insumos de Salud');
-        $page->assertSee('Mantenimiento');
-        $page->assertDontSee('Informática');
+        $page->assertSee('Informática');
+        $page->assertDontSee('Mantenimiento');
     }
 
     public function test_stock_create_offers_only_the_three_warehouses(): void
@@ -45,8 +45,8 @@ class PettyCashAndWarehousePagesTest extends TestCase
         $page->assertOk();
         $page->assertSee('Insumos Generales');
         $page->assertSee('Insumos de Salud');
-        $page->assertSee('Mantenimiento');
-        $page->assertDontSee('Informática');
+        $page->assertSee('Informática');
+        $page->assertDontSee('Mantenimiento');
     }
 
     public function test_payment_order_create_offers_only_the_two_petty_cash_funds(): void
@@ -74,11 +74,11 @@ class PettyCashAndWarehousePagesTest extends TestCase
             'length' => 10,
         ]);
         $list->assertOk();
-        $rows = json_encode($list->json('data'));
+        $rows = json_encode($list->json('data'), JSON_UNESCAPED_UNICODE);
         $this->assertStringContainsString('Insumos Generales', $rows);
         $this->assertStringContainsString('Insumos de Salud', $rows);
-        $this->assertStringContainsString('Mantenimiento', $rows);
-        $this->assertStringNotContainsString('Informática', $rows);
+        $this->assertStringContainsString('Informática', $rows);
+        $this->assertStringNotContainsString('Mantenimiento', $rows);
         $this->assertStringNotContainsString('"Salud"', $rows);
     }
 
@@ -88,8 +88,8 @@ class PettyCashAndWarehousePagesTest extends TestCase
         $page->assertOk();
         $page->assertSee('Insumos Generales');
         $page->assertSee('Insumos de Salud');
-        $page->assertSee('Mantenimiento');
-        $page->assertDontSee('Informática');
+        $page->assertSee('Informática');
+        $page->assertDontSee('Mantenimiento');
     }
 
     public function test_an_extra_petty_cash_account_cannot_be_created(): void

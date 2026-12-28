@@ -1226,8 +1226,7 @@ class DashboardController extends Controller
     private function getAreaLocationMap()
     {
         return [
-            'Informática' => Location::WAREHOUSE_GENERAL,
-            'Mantenimiento' => Location::WAREHOUSE_MAINTENANCE,
+            'Informática' => Location::WAREHOUSE_IT,
             'Salud' => Location::WAREHOUSE_HEALTH,
             'Insumos de Salud' => Location::WAREHOUSE_HEALTH,
             'Insumos Generales' => Location::WAREHOUSE_GENERAL,
@@ -1273,7 +1272,6 @@ class DashboardController extends Controller
             'Informática' => ['Equipos Informáticos', 'Software'],
             'Salud' => ['Material Médico', 'Reactivos'],
             'Insumos de Salud' => ['Material Médico', 'Reactivos'],
-            'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
             'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
         ];
 

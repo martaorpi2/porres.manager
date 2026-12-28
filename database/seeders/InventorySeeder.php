@@ -43,7 +43,7 @@ class InventorySeeder extends Seeder
         $ubicaciones = [
             ['name' => 'Insumos Generales', 'description' => 'Depósito de material de oficina y limpieza'],
             ['name' => 'Insumos de Salud', 'description' => 'Depósito de material médico y reactivos'],
-            ['name' => 'Mantenimiento', 'description' => 'Depósito de herramientas y repuestos'],
+            ['name' => 'Informática', 'description' => 'Depósito de equipos informáticos'],
         ];
 
         $ubicacionesCreadas = [];

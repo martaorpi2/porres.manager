@@ -266,7 +266,7 @@ class CompleteDataSeeder extends Seeder
         $responsableRole = Role::where('name', 'role_responsable_area')->where('guard_name', 'backpack')->first();
         if ($responsableRole) {
             $responsablesData = [
-                'responsable_mantenimiento' => ['name' => 'Responsable Mantenimiento', 'email' => 'responsable.mantenimiento@admin', 'area' => 'Mantenimiento'],
+                'responsable_informatica' => ['name' => 'Responsable Informática', 'email' => 'responsable.informatica@admin', 'area' => 'Informática'],
                 'responsable_salud' => ['name' => 'Responsable Insumos de Salud', 'email' => 'responsable.salud@admin', 'area' => 'Insumos de Salud'],
                 'responsable_insumos' => ['name' => 'Responsable Insumos Generales', 'email' => 'responsable.insumos@admin', 'area' => 'Insumos Generales'],
             ];
@@ -293,9 +293,9 @@ class CompleteDataSeeder extends Seeder
     {
         $areasData = [
             [
-                'name' => 'Mantenimiento',
-                'description' => 'Responsable de herramientas, repuestos y materiales de mantenimiento',
-                'responsible_user_id' => $users['responsable_mantenimiento']->id ?? null,
+                'name' => 'Informática',
+                'description' => 'Responsable de equipos de cómputo, software y sistemas informáticos',
+                'responsible_user_id' => $users['responsable_informatica']->id ?? null,
             ],
             [
                 'name' => 'Insumos de Salud',
@@ -355,7 +355,7 @@ class CompleteDataSeeder extends Seeder
             ['name' => 'Windows 11 Pro', 'description' => 'Licencia Windows 11 Professional', 'unit_measurement' => 'licencia', 'category' => 'Software', 'minimum_stock' => 20],
         ];
         
-        // Productos para Mantenimiento
+        // Productos de herramientas y repuestos
         $mantProducts = [
             ['name' => 'Destornillador Phillips', 'description' => 'Destornillador Phillips #2', 'unit_measurement' => 'unidad', 'category' => 'Herramientas', 'minimum_stock' => 15],
             ['name' => 'Llave Inglesa', 'description' => 'Llave inglesa ajustable 8"', 'unit_measurement' => 'unidad', 'category' => 'Herramientas', 'minimum_stock' => 10],
@@ -380,8 +380,8 @@ class CompleteDataSeeder extends Seeder
         ];
         
         $allProducts = [
-            'Insumos Generales' => array_merge($generalProducts, $infoProducts),
-            'Mantenimiento' => $mantProducts,
+            'Insumos Generales' => array_merge($generalProducts, $mantProducts),
+            'Informática' => $infoProducts,
             'Insumos de Salud' => $saludProducts,
         ];
         
@@ -425,7 +425,7 @@ class CompleteDataSeeder extends Seeder
     private function createLocations()
     {
         $locationsData = [
-            ['name' => 'Mantenimiento', 'description' => 'Depósito de herramientas y repuestos'],
+            ['name' => 'Informática', 'description' => 'Depósito de equipos informáticos'],
             ['name' => 'Insumos de Salud', 'description' => 'Depósito de material médico y reactivos'],
             ['name' => 'Insumos Generales', 'description' => 'Depósito de material de oficina y limpieza'],
         ];

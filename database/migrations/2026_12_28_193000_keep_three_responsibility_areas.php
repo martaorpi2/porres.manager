@@ -14,7 +14,7 @@ return new class extends Migration
         $definitions = [
             ResponsibilityArea::canonicalNames()[0] => 'Responsable de material de oficina, limpieza y suministros generales',
             ResponsibilityArea::canonicalNames()[1] => 'Responsable de material médico, reactivos y equipos de laboratorio',
-            ResponsibilityArea::canonicalNames()[2] => 'Responsable de herramientas, repuestos y materiales de mantenimiento',
+            ResponsibilityArea::canonicalNames()[2] => 'Responsable de equipos de cómputo, software y sistemas informáticos',
         ];
 
         $salud = DB::table('responsibility_areas')->where('name', 'Salud')->first();

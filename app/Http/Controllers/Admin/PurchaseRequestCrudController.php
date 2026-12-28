@@ -1089,7 +1089,6 @@ class PurchaseRequestCrudController extends CrudController
                     'Informática' => ['Equipos Informáticos', 'Software'],
                     'Salud' => ['Material Médico', 'Reactivos'],
                     'Insumos de Salud' => ['Material Médico', 'Reactivos'],
-                    'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
                     'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
                 ];
 

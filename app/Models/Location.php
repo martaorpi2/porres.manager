@@ -15,7 +15,7 @@ class Location extends Model
 
     public const WAREHOUSE_HEALTH = 'Insumos de Salud';
 
-    public const WAREHOUSE_MAINTENANCE = 'Mantenimiento';
+    public const WAREHOUSE_IT = 'Informática';
 
     protected $fillable = [
         'name',
@@ -30,7 +30,7 @@ class Location extends Model
         return [
             self::WAREHOUSE_GENERAL,
             self::WAREHOUSE_HEALTH,
-            self::WAREHOUSE_MAINTENANCE,
+            self::WAREHOUSE_IT,
         ];
     }
 
@@ -46,7 +46,7 @@ class Location extends Model
     {
         return match ($areaName) {
             'Salud', 'Insumos de Salud' => self::WAREHOUSE_HEALTH,
-            'Mantenimiento' => self::WAREHOUSE_MAINTENANCE,
+            'Informática' => self::WAREHOUSE_IT,
             default => self::WAREHOUSE_GENERAL,
         };
     }

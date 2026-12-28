@@ -683,16 +683,7 @@ class ApplicationCrudController extends CrudController
             $area = \App\Models\ResponsibilityArea::find($areaId);
             if ($area) {
                 // Mapeo entre nombres de áreas y nombres de ubicaciones
-                $areaLocationMap = [
-                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                    'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
-                    'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                    'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                    'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
-                ];
-                
-                $areaName = $area->name;
-                $locationName = $areaLocationMap[$areaName] ?? $areaName;
+                $locationName = \App\Models\Location::locationNameForArea($area->name);
                 $location = \App\Models\Location::where('name', $locationName)->first();
             }
         }

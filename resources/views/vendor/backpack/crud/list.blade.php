@@ -928,7 +928,7 @@ a:hover {
                     <select name="area" id="area" class="form-control select2" onchange="this.form.submit()">
                       <option value="">Todas las áreas</option>
                       <option value="Insumos Generales" {{ request('area') == 'Insumos Generales' ? 'selected' : '' }}>Insumos Generales</option>
-                      <option value="Mantenimiento" {{ request('area') == 'Mantenimiento' ? 'selected' : '' }}>Mantenimiento</option>
+                      <option value="Informática" {{ request('area') == 'Informática' ? 'selected' : '' }}>Informática</option>
                       <option value="Insumos de Salud" {{ request('area') == 'Insumos de Salud' ? 'selected' : '' }}>Insumos de Salud</option>
                     </select>
                   </div>
@@ -1080,7 +1080,7 @@ a:hover {
                     <select name="area" id="area" class="form-control select2" onchange="this.form.submit()">
                       <option value="">Todas las áreas</option>
                       <option value="Insumos Generales" {{ request('area') == 'Insumos Generales' ? 'selected' : '' }}>Insumos Generales</option>
-                      <option value="Mantenimiento" {{ request('area') == 'Mantenimiento' ? 'selected' : '' }}>Mantenimiento</option>
+                      <option value="Informática" {{ request('area') == 'Informática' ? 'selected' : '' }}>Informática</option>
                       <option value="Insumos de Salud" {{ request('area') == 'Insumos de Salud' ? 'selected' : '' }}>Insumos de Salud</option>
                     </select>
                   </div>

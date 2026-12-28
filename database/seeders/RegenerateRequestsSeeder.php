@@ -33,7 +33,7 @@ class RegenerateRequestsSeeder extends Seeder
             $this->command->info('Creando áreas de responsabilidad...');
             \App\Models\ResponsibilityArea::create(['name' => 'Insumos Generales']);
             \App\Models\ResponsibilityArea::create(['name' => 'Insumos de Salud']);
-            \App\Models\ResponsibilityArea::create(['name' => 'Mantenimiento']);
+            \App\Models\ResponsibilityArea::create(['name' => 'Informática']);
         }
         
         // Crear solicitudes generales

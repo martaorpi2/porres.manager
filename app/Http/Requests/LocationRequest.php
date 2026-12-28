@@ -53,7 +53,7 @@ class LocationRequest extends FormRequest
     public function messages()
     {
         return [
-            'name.in' => 'Solo se permiten los depósitos Insumos Generales, Insumos de Salud y Mantenimiento.',
+            'name.in' => 'Solo se permiten los depósitos Insumos Generales, Insumos de Salud e Informática.',
         ];
     }
 }

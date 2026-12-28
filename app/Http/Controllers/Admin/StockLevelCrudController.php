@@ -81,23 +81,9 @@ class StockLevelCrudController extends CrudController
             ]);
             
             if ($userAreas->isNotEmpty()) {
-                // Mapear nombres de áreas a nombres de ubicaciones
-                $areaLocationMap = [
-                    'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                    'Mantenimiento' => \App\Models\Location::WAREHOUSE_MAINTENANCE,
-                    'Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                    'Insumos de Salud' => \App\Models\Location::WAREHOUSE_HEALTH,
-                    'Insumos Generales' => \App\Models\Location::WAREHOUSE_GENERAL,
-                ];
-                
                 $locationNames = [];
                 foreach ($userAreas as $areaName) {
-                    if (isset($areaLocationMap[$areaName])) {
-                        $locationNames[] = $areaLocationMap[$areaName];
-                    } else {
-                        // Si no hay mapeo, usar el nombre del área directamente
-                        $locationNames[] = $areaName;
-                    }
+                    $locationNames[] = \App\Models\Location::locationNameForArea($areaName);
                 }
                 
                 \Log::info('StockLevelCrudController - Ubicaciones filtradas', [
@@ -224,7 +210,6 @@ class StockLevelCrudController extends CrudController
                     'Informática' => ['Equipos Informáticos', 'Software'],
                     'Salud' => ['Material Médico', 'Reactivos'],
                     'Insumos de Salud' => ['Material Médico', 'Reactivos'],
-                    'Mantenimiento' => ['Herramientas', 'Repuestos', 'Limpieza'],
                     'Insumos Generales' => ['Material de Oficina', 'Limpieza', 'Insumos Generales', 'Equipos Informáticos', 'Software'],
                 ];
                 
@@ -282,22 +267,9 @@ class StockLevelCrudController extends CrudController
                 $userAreas = \App\Models\ResponsibilityArea::where('responsible_user_id', $user->id)->pluck('name');
                 
                 if ($userAreas->isNotEmpty()) {
-                    // Mapear nombres de áreas a nombres de ubicaciones
-                    $areaLocationMap = [
-                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                        'Mantenimiento' => 'Mantenimiento',
-                        'Salud' => 'Insumos de Salud',
-                        'Insumos de Salud' => 'Insumos de Salud',
-                        'Insumos Generales' => 'Insumos Generales',
-                    ];
-                    
                     $locationNames = [];
                     foreach ($userAreas as $areaName) {
-                        if (isset($areaLocationMap[$areaName])) {
-                            $locationNames[] = $areaLocationMap[$areaName];
-                        } else {
-                            $locationNames[] = $areaName;
-                        }
+                        $locationNames[] = \App\Models\Location::locationNameForArea($areaName);
                     }
                     
                     // Filtrar solo las ubicaciones que coinciden con los nombres mapeados
@@ -498,21 +470,9 @@ HTML,
                     $userAreas = \App\Models\ResponsibilityArea::where('responsible_user_id', $user->id)->pluck('name');
                     
                     // Mapear nombres de áreas a nombres de ubicaciones
-                    $areaLocationMap = [
-                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                        'Mantenimiento' => 'Mantenimiento',
-                        'Salud' => 'Insumos de Salud',
-                        'Insumos de Salud' => 'Insumos de Salud',
-                        'Insumos Generales' => 'Insumos Generales',
-                    ];
-                    
                     $locationNames = [];
                     foreach ($userAreas as $areaName) {
-                        if (isset($areaLocationMap[$areaName])) {
-                            $locationNames[] = $areaLocationMap[$areaName];
-                        } else {
-                            $locationNames[] = $areaName;
-                        }
+                        $locationNames[] = \App\Models\Location::locationNameForArea($areaName);
                     }
                     
                     // Verificar que la ubicación pertenezca a una de sus áreas
@@ -549,21 +509,9 @@ HTML,
                     $userAreas = \App\Models\ResponsibilityArea::where('responsible_user_id', $user->id)->pluck('name');
                     
                     // Mapear nombres de áreas a nombres de ubicaciones
-                    $areaLocationMap = [
-                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                        'Mantenimiento' => 'Mantenimiento',
-                        'Salud' => 'Insumos de Salud',
-                        'Insumos de Salud' => 'Insumos de Salud',
-                        'Insumos Generales' => 'Insumos Generales',
-                    ];
-                    
                     $locationNames = [];
                     foreach ($userAreas as $areaName) {
-                        if (isset($areaLocationMap[$areaName])) {
-                            $locationNames[] = $areaLocationMap[$areaName];
-                        } else {
-                            $locationNames[] = $areaName;
-                        }
+                        $locationNames[] = \App\Models\Location::locationNameForArea($areaName);
                     }
                     
                     // Verificar que la ubicación pertenezca a una de sus áreas
@@ -580,21 +528,9 @@ HTML,
                 if ($newLocation) {
                     $userAreas = \App\Models\ResponsibilityArea::where('responsible_user_id', $user->id)->pluck('name');
                     
-                    $areaLocationMap = [
-                        'Informática' => \App\Models\Location::WAREHOUSE_GENERAL,
-                        'Mantenimiento' => 'Mantenimiento',
-                        'Salud' => 'Insumos de Salud',
-                        'Insumos de Salud' => 'Insumos de Salud',
-                        'Insumos Generales' => 'Insumos Generales',
-                    ];
-                    
                     $locationNames = [];
                     foreach ($userAreas as $areaName) {
-                        if (isset($areaLocationMap[$areaName])) {
-                            $locationNames[] = $areaLocationMap[$areaName];
-                        } else {
-                            $locationNames[] = $areaName;
-                        }
+                        $locationNames[] = \App\Models\Location::locationNameForArea($areaName);
                     }
                     
                     if (!in_array($newLocation->name, $locationNames)) {

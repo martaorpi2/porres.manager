@@ -69,7 +69,6 @@ class ResponsibilityArea extends Model
     public function purchaseOrderLetter(): string
     {
         return match ($this->name) {
-            'Mantenimiento' => 'M',
             'Insumos Generales' => 'G',
             'Insumos de Salud', 'Salud' => 'S',
             'Informática' => 'I',

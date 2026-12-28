@@ -51,7 +51,6 @@ class SuppliersHeading extends Model
             'Informática' => ['Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
             'Salud' => ['Salud'],
             'Insumos de Salud' => ['Salud'],
-            'Mantenimiento' => ['Herramientas'],
             'Insumos Generales' => ['Oficina', 'Insumos Generales', 'Tecnología', 'Plataforma de e-commerce', 'Plataforma e-commerce'],
         ];
 

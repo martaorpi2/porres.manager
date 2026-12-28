@@ -36,16 +36,16 @@ class PettyCashAndWarehouseTest extends TestCase
     public function test_only_three_warehouses_are_canonical(): void
     {
         $this->assertSame(
-            ['Insumos Generales', 'Insumos de Salud', 'Mantenimiento'],
+            ['Insumos Generales', 'Insumos de Salud', 'Informática'],
             Location::warehouseNames()
         );
-        $this->assertSame('Insumos Generales', Location::locationNameForArea('Informática'));
+        $this->assertSame('Informática', Location::locationNameForArea('Informática'));
         $this->assertSame('Insumos de Salud', Location::locationNameForArea('Salud'));
-        $this->assertSame('Mantenimiento', Location::locationNameForArea('Mantenimiento'));
+        $this->assertSame('Insumos Generales', Location::locationNameForArea('Insumos Generales'));
 
         $names = Location::warehouses()->pluck('name')->sort()->values()->all();
-        $this->assertSame(['Insumos Generales', 'Insumos de Salud', 'Mantenimiento'], $names);
-        $this->assertFalse(Location::query()->where('name', 'Informática')->exists());
+        $this->assertSame(['Informática', 'Insumos Generales', 'Insumos de Salud'], $names);
+        $this->assertFalse(Location::query()->where('name', 'Mantenimiento')->exists());
     }
 
     public function test_responsibility_areas_match_the_three_warehouses(): void
@@ -53,8 +53,12 @@ class PettyCashAndWarehouseTest extends TestCase
         $this->assertSame(Location::warehouseNames(), ResponsibilityArea::canonicalNames());
 
         $names = ResponsibilityArea::query()->orderBy('name')->pluck('name')->all();
-        $this->assertEqualsCanonicalizing(['Insumos Generales', 'Insumos de Salud', 'Mantenimiento'], $names);
-        $this->assertFalse(ResponsibilityArea::query()->whereIn('name', ['Informática', 'Salud'])->exists());
+        $this->assertEqualsCanonicalizing(['Insumos Generales', 'Insumos de Salud', 'Informática'], $names);
+        $this->assertFalse(ResponsibilityArea::query()->whereIn('name', ['Mantenimiento', 'Salud'])->exists());
+
+        $it = ResponsibilityArea::query()->where('name', 'Informática')->first();
+        $this->assertNotNull($it);
+        $this->assertSame('I', $it->purchaseOrderLetter());
 
         $health = ResponsibilityArea::query()->where('name', 'Insumos de Salud')->first();
         $this->assertNotNull($health);

@@ -378,12 +378,6 @@ class ProductCrudController extends CrudController
             ],
             'Salud' => array_values(array_unique(array_merge(['Material Médico', 'Reactivos'], $educationalHealthCategories))),
             'Insumos de Salud' => array_values(array_unique(array_merge(['Material Médico', 'Reactivos'], $educationalHealthCategories))),
-            'Mantenimiento' => [
-                'Herramientas',
-                'Repuestos',
-                'Limpieza',
-                'Material Descartable',
-            ],
             'Insumos Generales' => [
                 'Material de Oficina',
                 'Limpieza',

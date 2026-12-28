@@ -471,7 +471,7 @@ class EducationalHealthDataSeeder extends Seeder
         $locations = [
             'Insumos Generales',
             'Insumos de Salud',
-            'Mantenimiento',
+            'Informática',
         ];
 
         foreach ($locations as $location) {
@@ -1483,8 +1483,8 @@ class EducationalHealthDataSeeder extends Seeder
                 'is_active' => true,
             ],
             [
-                'name' => 'Mantenimiento',
-                'description' => 'Responsable de herramientas, repuestos y materiales de mantenimiento',
+                'name' => 'Informática',
+                'description' => 'Responsable de equipos de cómputo, software y sistemas informáticos',
                 'responsible_user_id' => $users->random()->id,
                 'is_active' => true,
             ],
@@ -1539,7 +1539,7 @@ class EducationalHealthDataSeeder extends Seeder
                 'priority' => 'Urgente',
                 'justification' => 'Herramientas para mantenimiento de equipos médicos',
                 'observations' => 'Equipos fuera de servicio',
-                'responsibility_area_id' => 3, // Mantenimiento
+                'responsibility_area_id' => 3, // Informática
                 'requesting_user_id' => $users->random()->id,
                 'approved_by' => $users->random()->id,
                 'approved_date' => Carbon::now()->subDays(2),
@@ -1667,7 +1667,7 @@ class EducationalHealthDataSeeder extends Seeder
                         ];
                     }
                 } elseif ($request->id == 3) {
-                    // Detalles para SC-2024-0003 (Mantenimiento)
+                    // Detalles para SC-2024-0003 (Informática)
                     $details[] = [
                         'purchase_request_id' => $request->id,
                         'product_id' => $products->last()->id ?? 7,
