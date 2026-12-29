@@ -45,6 +45,11 @@ class SupplierInvoice extends Model
         return $this->hasMany(StockLevel::class);
     }
 
+    public function items(): HasMany
+    {
+        return $this->hasMany(SupplierInvoiceItem::class, 'supplier_invoice_id')->orderBy('position')->orderBy('id');
+    }
+
     public function getIdentifyingLabelAttribute(): string
     {
         $supplier = $this->supplier?->company_name ?? 'Proveedor';

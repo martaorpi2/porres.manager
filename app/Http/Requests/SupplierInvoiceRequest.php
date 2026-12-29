@@ -30,6 +30,13 @@ class SupplierInvoiceRequest extends FormRequest
             'total_amount' => ['required', 'numeric', 'min:0.01'],
             'currency_code' => ['nullable', 'string', 'size:3'],
             'observations' => ['nullable', 'string'],
+            'items' => ['nullable', 'array'],
+            'items.*.purchase_order_detail_id' => ['nullable', 'integer', 'exists:oc_details,id'],
+            'items.*.input_id' => ['nullable', 'integer', 'exists:inputs,id'],
+            'items.*.description' => ['nullable', 'string', 'max:255'],
+            'items.*.unit' => ['nullable', 'string', 'max:50'],
+            'items.*.quantity' => ['nullable', 'numeric', 'min:0.01'],
+            'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
             'pay_now' => ['nullable', 'in:despues,en_el_momento'],
             'op_payment_method' => ['nullable', 'required_if:pay_now,en_el_momento', 'in:'.PaymentOrder::METHOD_TRANSFER.','.PaymentOrder::METHOD_CHECK.','.PaymentOrder::METHOD_PETTY_CASH],
@@ -78,6 +85,23 @@ class SupplierInvoiceRequest extends FormRequest
         } else {
             $this->merge(['currency_code' => $c]);
         }
+
+        $items = $this->input('items');
+        if (is_array($items)) {
+            $clean = [];
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+                $description = trim((string) ($item['description'] ?? ''));
+                $detailId = (int) ($item['purchase_order_detail_id'] ?? 0);
+                if ($description === '' && $detailId < 1) {
+                    continue;
+                }
+                $clean[] = $item;
+            }
+            $this->merge(['items' => array_values($clean)]);
+        }
     }
 
     public function withValidator($validator): void
@@ -87,13 +111,40 @@ class SupplierInvoiceRequest extends FormRequest
             $poid = $this->input('purchase_order_id');
             $num = trim((string) $this->input('invoice_number'));
             $id = $this->route('id');
+            $po = null;
 
             if ($poid) {
-                $po = \App\Models\PurchaseOrder::query()->find((int) $poid);
+                $po = \App\Models\PurchaseOrder::query()->with('details')->find((int) $poid);
                 if ($po) {
                     $ok = ((int) $po->supplier_id === $sid) || $po->details()->where('supplier_id', $sid)->exists();
                     if (! $ok) {
                         $validator->errors()->add('supplier_id', 'El proveedor seleccionado no coincide con la orden de compra elegida.');
+                    }
+                }
+            }
+
+            $items = $this->input('items', []);
+            if (is_array($items)) {
+                foreach ($items as $index => $item) {
+                    if (! is_array($item)) {
+                        continue;
+                    }
+                    $description = trim((string) ($item['description'] ?? ''));
+                    if ($description === '') {
+                        $validator->errors()->add('items.'.$index.'.description', 'Cada ítem tiene que tener una descripción.');
+                    }
+                    $detailId = (int) ($item['purchase_order_detail_id'] ?? 0);
+                    if ($detailId < 1) {
+                        continue;
+                    }
+                    if (! $poid) {
+                        $validator->errors()->add('items.'.$index.'.purchase_order_detail_id', 'Un ítem de la orden de compra solo puede quedar si la factura tiene esa orden.');
+                        continue;
+                    }
+                    $detail = \App\Models\PurchaseOrderDetail::query()->find($detailId);
+                    $lineSupplier = $detail?->supplier_id ? (int) $detail->supplier_id : (int) ($po->supplier_id ?? 0);
+                    if (! $detail || (int) $detail->purchase_order_id !== (int) $poid || $lineSupplier !== $sid) {
+                        $validator->errors()->add('items.'.$index.'.purchase_order_detail_id', 'El ítem no pertenece a la orden de compra de este proveedor.');
                     }
                 }
             }
@@ -156,6 +207,10 @@ class SupplierInvoiceRequest extends FormRequest
             'invoice_date' => 'fecha de factura',
             'total_amount' => 'monto total',
             'currency_code' => 'moneda',
+            'items' => 'ítems',
+            'items.*.description' => 'descripción del ítem',
+            'items.*.quantity' => 'cantidad',
+            'items.*.unit_price' => 'precio unitario',
             'pay_now' => 'pago',
             'op_payment_method' => 'forma de pago',
             'op_funds_account_id' => 'banco o fondo fijo',

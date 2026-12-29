@@ -6,8 +6,10 @@ use App\Http\Requests\SupplierInvoiceImputeRequest;
 use App\Http\Requests\SupplierInvoiceRequest;
 use App\Models\AccountingAccount;
 use App\Models\AccountingPeriod;
+use App\Models\Category;
 use App\Models\PaymentOrder;
 use App\Models\PaymentOrderCheck;
+use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
@@ -55,6 +57,9 @@ class SupplierInvoiceCrudController extends CrudController
         if (request()->filled('supplier_id')) {
             CRUD::addClause('where', 'supplier_id', (int) request()->query('supplier_id'));
         }
+
+        CRUD::removeButton('create');
+        CRUD::addButton('top', 'supplier_invoice_create', 'view', 'crud::buttons.supplier_invoice_create', 'beginning');
 
         if (request()->boolean('impagas_20_dias')) {
             CRUD::addClause('overdueUnpaid');
@@ -178,7 +183,7 @@ class SupplierInvoiceCrudController extends CrudController
             'options' => $poOptions,
             'allows_null' => true,
             'default' => $purchaseOrderIdFromUrl,
-            'hint' => 'Solo se listan las órdenes del proveedor elegido. Al elegir una, el monto total se completa con el de esa orden y se puede modificar.',
+            'hint' => 'Solo se listan las órdenes del proveedor elegido. Al elegir una, se cargan sus ítems y el monto total, y se pueden modificar.',
         ]);
         CRUD::addField([
             'name' => 'purchase_order_amount_script',
@@ -186,6 +191,14 @@ class SupplierInvoiceCrudController extends CrudController
             'label' => false,
             'wrapper' => false,
             'value' => $this->purchaseOrderAmountScript($orderSupplierId),
+        ]);
+        CRUD::addField([
+            'name' => 'invoice_items',
+            'label' => 'Ítems de la factura',
+            'type' => 'view',
+            'view' => 'admin.supplier-invoice.items',
+            'fake' => true,
+            'items' => $this->invoiceItemsForForm(),
         ]);
         CRUD::field('invoice_number')->label('Número de factura');
         CRUD::field('invoice_date')->label('Fecha de factura')->type('date');
@@ -227,6 +240,7 @@ class SupplierInvoiceCrudController extends CrudController
 
         $item = DB::transaction(function () use ($request) {
             $item = $this->crud->create($this->crud->getStrippedSaveRequest($request));
+            $this->syncInvoiceItems($item, $request);
             if ($request->input('pay_now') === 'en_el_momento') {
                 $this->createImmediatePaymentOrder($item, $request);
             }
@@ -251,6 +265,7 @@ class SupplierInvoiceCrudController extends CrudController
                 $request->get($this->crud->model->getKeyName()),
                 $this->crud->getStrippedSaveRequest($request)
             );
+            $this->syncInvoiceItems($item, $request);
             if ($request->input('pay_now') === 'en_el_momento' && ! $this->activePaymentOrder($item)) {
                 $this->createImmediatePaymentOrder($item, $request);
             }
@@ -555,7 +570,7 @@ HTML;
 
     protected function setupShowOperation(): void
     {
-        CRUD::addClause('with', ['purchaseOrder', 'supplier', 'paymentOrders', 'accountingAccount', 'fundMovements']);
+        CRUD::addClause('with', ['purchaseOrder', 'supplier', 'paymentOrders', 'accountingAccount', 'fundMovements', 'items']);
 
         CRUD::column('invoice_number')->label('Número de factura');
         CRUD::column('invoice_date')->label('Fecha')->type('date');
@@ -620,6 +635,27 @@ HTML;
                 $label = $posted ? 'Ver asiento '.$posted->entry_number : 'Generar asiento';
 
                 return '<a class="btn btn-sm btn-outline-primary" href="'.e(backpack_url('supplier-invoice/'.$entry->id.'/asiento')).'">'.e($label).'</a>';
+            },
+        ]);
+        CRUD::addColumn([
+            'name' => 'invoice_items_list',
+            'label' => 'Ítems',
+            'type' => 'closure',
+            'escaped' => false,
+            'function' => function (SupplierInvoice $entry) {
+                if ($entry->items->isEmpty()) {
+                    return '<p class="text-muted mb-0">Sin ítems cargados.</p>';
+                }
+                $html = '<div class="table-responsive"><table class="table table-sm table-bordered mb-0"><thead><tr>'
+                    .'<th>Descripción</th><th class="text-end">Cantidad</th><th class="text-end">Precio unitario</th><th class="text-end">Subtotal</th></tr></thead><tbody>';
+                foreach ($entry->items as $item) {
+                    $html .= '<tr><td>'.e($item->description).'</td>'
+                        .'<td class="text-end">'.e(number_format((float) $item->quantity, 2, ',', '.')).($item->unit ? ' '.e($item->unit) : '').'</td>'
+                        .'<td class="text-end">$'.e(number_format((float) $item->unit_price, 2, ',', '.')).'</td>'
+                        .'<td class="text-end">$'.e(number_format($item->subtotal(), 2, ',', '.')).'</td></tr>';
+                }
+
+                return $html.'</tbody></table></div>';
             },
         ]);
         CRUD::column('observations')->label('Observaciones');
@@ -793,6 +829,21 @@ HTML;
         ]);
     }
 
+    public function purchaseOrderItems(Request $request)
+    {
+        $user = backpack_user();
+        if (! $this->userCanManageSupplierInvoices($user)) {
+            abort(403, 'Solo la administradora del instituto, el sector de compras o el administrador del sistema pueden gestionar facturas de proveedor.');
+        }
+
+        return response()->json([
+            'items' => $this->invoiceItemsFromPurchaseOrder(
+                (int) $request->query('purchase_order_id'),
+                (int) $request->query('supplier_id')
+            ),
+        ]);
+    }
+
     public function showEntry(int $id)
     {
         $user = backpack_user();
@@ -907,6 +958,146 @@ HTML;
         }
 
         return redirect()->to(backpack_url('supplier-invoice/'.$invoice->id.'/show'));
+    }
+
+    /**
+     * @return list<array{purchase_order_detail_id: int|string, input_id: int|string, description: string, unit: string, quantity: string, unit_price: string}>
+     */
+    protected function invoiceItemsForForm(): array
+    {
+        $old = old('items');
+        if (is_array($old)) {
+            return array_values(array_filter($old, 'is_array'));
+        }
+
+        if ($this->crud->getOperation() === 'update') {
+            $entry = $this->crud->getCurrentEntry();
+            if (! $entry instanceof SupplierInvoice) {
+                return [];
+            }
+
+            $entry->loadMissing('items');
+            if ($entry->items->isNotEmpty()) {
+                return $entry->items->map(fn ($item) => [
+                    'purchase_order_detail_id' => $item->purchase_order_detail_id ?: '',
+                    'input_id' => $item->input_id ?: '',
+                    'description' => (string) $item->description,
+                    'unit' => (string) ($item->unit ?? ''),
+                    'quantity' => number_format((float) $item->quantity, 2, '.', ''),
+                    'unit_price' => number_format((float) $item->unit_price, 2, '.', ''),
+                ])->all();
+            }
+
+            if ($entry->purchase_order_id && $entry->supplier_id) {
+                return $this->invoiceItemsFromPurchaseOrder((int) $entry->purchase_order_id, (int) $entry->supplier_id);
+            }
+
+            return [];
+        }
+
+        $orderId = (int) request()->query('purchase_order_id');
+        $supplierId = (int) request()->query('supplier_id');
+        if ($orderId > 0 && $supplierId > 0) {
+            return $this->invoiceItemsFromPurchaseOrder($orderId, $supplierId);
+        }
+
+        return [];
+    }
+
+    /**
+     * @return list<array{purchase_order_detail_id: int, input_id: int|null, description: string, unit: string, quantity: string, unit_price: string}>
+     */
+    protected function invoiceItemsFromPurchaseOrder(int $orderId, int $supplierId): array
+    {
+        if ($orderId < 1 || $supplierId < 1) {
+            return [];
+        }
+
+        $order = PurchaseOrder::query()->with(['details.input'])->find($orderId);
+        if (! $order) {
+            return [];
+        }
+
+        $belongs = (int) $order->supplier_id === $supplierId
+            || $order->details->contains(fn ($detail) => (int) $detail->supplier_id === $supplierId);
+        if (! $belongs) {
+            return [];
+        }
+
+        $items = [];
+        foreach ($order->details as $detail) {
+            $lineSupplier = $detail->supplier_id ? (int) $detail->supplier_id : (int) $order->supplier_id;
+            if ($lineSupplier !== $supplierId) {
+                continue;
+            }
+
+            $items[] = [
+                'purchase_order_detail_id' => (int) $detail->id,
+                'input_id' => $detail->input_id ? (int) $detail->input_id : null,
+                'description' => trim((string) ($detail->input?->name ?: 'Ítem')),
+                'unit' => trim((string) ($detail->input?->unit ?: '')),
+                'quantity' => number_format((float) $detail->quantity, 2, '.', ''),
+                'unit_price' => number_format((float) ($detail->getAttributes()['unit_price'] ?? 0), 2, '.', ''),
+            ];
+        }
+
+        return $items;
+    }
+
+    protected function syncInvoiceItems(SupplierInvoice $invoice, Request $request): void
+    {
+        $rows = $request->input('items', []);
+        if (! is_array($rows)) {
+            $rows = [];
+        }
+
+        $invoice->items()->delete();
+        $position = 0;
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $description = trim((string) ($row['description'] ?? ''));
+            if ($description === '') {
+                continue;
+            }
+
+            $unit = trim((string) ($row['unit'] ?? '')) ?: null;
+            $product = $this->findOrCreateProductForInvoiceItem($description, $unit);
+
+            $invoice->items()->create([
+                'purchase_order_detail_id' => ((int) ($row['purchase_order_detail_id'] ?? 0)) ?: null,
+                'input_id' => ((int) ($row['input_id'] ?? 0)) ?: null,
+                'product_id' => $product->id,
+                'description' => $description,
+                'unit' => $unit,
+                'quantity' => (float) ($row['quantity'] ?? 1),
+                'unit_price' => (float) ($row['unit_price'] ?? 0),
+                'position' => $position,
+            ]);
+            $position++;
+        }
+    }
+
+    protected function findOrCreateProductForInvoiceItem(string $name, ?string $unit): Product
+    {
+        $product = Product::query()->where('name', $name)->first();
+        if ($product) {
+            return $product;
+        }
+
+        $categoryId = (int) (Category::query()->orderBy('id')->value('id') ?: 0);
+        if ($categoryId < 1) {
+            throw new RuntimeException('No hay una categoría para crear el producto de la factura.');
+        }
+
+        return Product::query()->create([
+            'name' => $name,
+            'description' => $name,
+            'unit_measurement' => $unit ?: 'unidad',
+            'minimum_stock' => 0,
+            'category_id' => $categoryId,
+        ]);
     }
 
     /**

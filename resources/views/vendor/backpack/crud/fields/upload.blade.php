@@ -36,7 +36,7 @@
             data-filename="{{ $field['value'] ?? '' }}"
             @include('crud::fields.inc.attributes', ['default_class' => 'file_input backstrap-file-input'])
         >
-        <label class="backstrap-file-label" for="customFile"></label>
+        <label class="backstrap-file-label" for="customFile" data-browse="{{ trans('backpack::crud.choose_file') }}"></label>
     </div>
 
     {{-- HINT --}}
@@ -92,7 +92,7 @@
         }
 
         .backstrap-file-input:lang(en) ~ .backstrap-file-label::after {
-          content: "Browse";
+          content: "{{ trans('backpack::crud.choose_file') }}";
         }
 
         .backstrap-file-input ~ .backstrap-file-label[data-browse]::after {
@@ -127,7 +127,7 @@
           padding: 0.375rem 0.75rem;
           line-height: 1.5;
           color: #5c6873;
-          content: "Browse";
+          content: "{{ trans('backpack::crud.choose_file') }}";
           background-color: #f0f3f9;
           border-left: inherit;
           border-radius: 0 0.25rem 0.25rem 0;

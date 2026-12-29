@@ -278,9 +278,10 @@ class SupplierCrudController extends CrudController
         CRUD::addField([
             'name' => 'accounting_account_id',
             'label' => 'Imputación contable',
-            'type' => 'select_from_array',
+            'type' => 'searchable_select',
             'options' => $accountOptions,
             'allows_null' => true,
+            'placeholder' => 'Buscar por código o nombre',
             'hint' => 'Opcional. Si todavía no está el plan de cuentas, puede dejarlo sin asignar.',
             'wrapper' => ['class' => 'form-group col-sm-12'],
         ]);
